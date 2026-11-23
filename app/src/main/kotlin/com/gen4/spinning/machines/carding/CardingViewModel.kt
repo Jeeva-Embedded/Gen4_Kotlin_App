@@ -23,7 +23,6 @@ data class CardingSettings(
     val lengthLimit: String = "",
     val cylSpeed: String = "",
     val btrSpeed: String = "",
-    val pickerCylSpeed: String = "",
     val btrFeed: String = "",
     val afFeed: String = "",
 )
@@ -37,6 +36,8 @@ data class CardingRunState(
     val errorInformation: String = "",
     val errorCode: String = "",
     val errorSource: String = "",
+    // Last production length (m) received while running. Pause/error frames don't carry it.
+    val productionLength: Float? = null,
 )
 
 data class CardingDiagnosisState(
@@ -61,7 +62,6 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
         CardingProtocol.MOTOR_CYLINDER_FEED,
         CardingProtocol.MOTOR_BEATER_FEED,
         CardingProtocol.MOTOR_COILER,
-        CardingProtocol.MOTOR_PICKER_CYLINDER,
         CardingProtocol.MOTOR_AF_FEED,
     )
 
@@ -97,9 +97,24 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
 
     @Volatile private var readPending = false
 
+    @Volatile private var lastCarouselRequestMs = 0L
+
     init {
         viewModelScope.launch { collectFrames() }
         viewModelScope.launch { collectSaveResponse() }
+        // Keeps the production length fresh while running even when the Status carousel isn't on
+        // screen (another tab open). Skipped when the carousel, diagnosis or logging already poll.
+        viewModelScope.launch {
+            while (true) {
+                delay(2_000)
+                val carouselIdle = System.currentTimeMillis() - lastCarouselRequestMs > 3_500
+                if (_runState.value.substate == 0x01u.toUByte() && carouselIdle &&
+                    !_diagnosisState.value.isDiagnosing && !_logEnabled.value
+                ) {
+                    sendCarouselRequest(CardingProtocol.CAROUSEL_PRODUCTION)
+                }
+            }
+        }
     }
 
     private suspend fun collectFrames() {
@@ -112,6 +127,11 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
                         var deliveryMtrsPerMin = _runState.value.deliveryMtrsPerMin
                         var ductSensor = _runState.value.ductSensor
                         var coilerSensor = _runState.value.coilerSensor
+                        // Keep the last run's length through Idle/Pause/Error; only a fresh start
+                        // (Idle -> Running) clears it, so the new run's own length replaces it.
+                        var productionLength =
+                            if (_runState.value.substate == 0x00u.toUByte() && ss == 0x01u.toUByte()) null
+                            else _runState.value.productionLength
                         var pauseReason = ""
                         var errorInformation = ""
                         var errorCode = ""
@@ -126,7 +146,10 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
                                 CardingProtocol.TLV_CURRENT                -> carouselFields["current"]   = "%.2f".format(tlv.valueAsFloat())
                                 CardingProtocol.TLV_MOTOR_TEMP             -> carouselFields["motorTemp"]  = tlv.valueAsUInt16().toString()
                                 CardingProtocol.TLV_MOSFET_TEMP            -> carouselFields["mosfetTemp"] = tlv.valueAsUInt16().toString()
-                                CardingProtocol.TLV_OUTPUT_MTRS            -> carouselFields["outputMtrs"] = "%.1f".format(tlv.valueAsFloat())
+                                CardingProtocol.TLV_OUTPUT_MTRS            -> {
+                                    carouselFields["outputMtrs"] = "%.1f".format(tlv.valueAsFloat())
+                                    productionLength = tlv.valueAsFloat()
+                                }
                                 CardingProtocol.TLV_TOTAL_POWER            -> carouselFields["totalPower"] = "%.1f".format(tlv.valueAsFloat())
                                 CardingProtocol.TLV_DELIVERY_MTRS_PER_MIN -> {
                                     deliveryMtrsPerMin = tlv.valueAsFloat()
@@ -151,6 +174,7 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
                             errorInformation = errorInformation,
                             errorCode = errorCode,
                             errorSource = errorSource,
+                            productionLength = productionLength,
                         )
                         _settingsChangeAllowed.value = ss == 0x00u.toUByte()
                         if (carouselMotorId != 0x00u.toUByte()) {
@@ -167,7 +191,6 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
                                 CardingProtocol.TLV_LENGTH_LIMIT     -> s = s.copy(lengthLimit = tlv.valueAsUInt16().toString())
                                 CardingProtocol.TLV_CYL_SPEED        -> s = s.copy(cylSpeed = tlv.valueAsUInt16().toString())
                                 CardingProtocol.TLV_BTR_SPEED        -> s = s.copy(btrSpeed = tlv.valueAsUInt16().toString())
-                                CardingProtocol.TLV_PICKER_CYL_SPEED -> s = s.copy(pickerCylSpeed = tlv.valueAsUInt16().toString())
                                 CardingProtocol.TLV_BTR_FEED         -> s = s.copy(btrFeed = tlv.valueAsUInt16().toString())
                                 CardingProtocol.TLV_AF_FEED          -> s = s.copy(afFeed = tlv.valueAsUInt16().toString())
                             }
@@ -239,11 +262,10 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
             deliverySpeed = "8.0",
             cardFeedRatio = "5.0",
             lengthLimit = "1000",
-            cylSpeed = "750",
-            btrSpeed = "600",
-            pickerCylSpeed = "600",
+            cylSpeed = "1000",
+            btrSpeed = "1200",
             btrFeed = "10",
-            afFeed = "7",
+            afFeed = "100",
         )
         viewModelScope.launch {
             _defaultApplied.value = true
@@ -273,6 +295,21 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
     }
 
     fun sendCarouselRequest(motorId: UByte) { repository.sendFrame(FrameCodec.buildCarouselRequest(motorId)) }
+
+    // Used by the status carousel. The board answers only with whichever page was requested last,
+    // so while a motor page is on screen we briefly ask for the Production page in between, keeping
+    // the length current for the moment the machine pauses or errors.
+    fun requestCarouselPage(motorId: UByte) {
+        lastCarouselRequestMs = System.currentTimeMillis()
+        sendCarouselRequest(motorId)
+        if (motorId == CardingProtocol.CAROUSEL_PRODUCTION) return
+        viewModelScope.launch {
+            delay(1_000)
+            if (_runState.value.substate == 0x01u.toUByte() && !_diagnosisState.value.isDiagnosing) {
+                sendCarouselRequest(CardingProtocol.CAROUSEL_PRODUCTION)
+            }
+        }
+    }
     fun sendResetLengthCounter() { repository.sendFrame(FrameCodec.buildResetLengthCounter()) }
 
     fun sendDiagnostic(motorId: UByte, controlType: UByte, direction: UByte, speedPct: Int, durationSec: Int) {
@@ -387,7 +424,7 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
 
     private fun cardingErrorSource(code: Int): String = when (code) {
         1 -> "Cylinder"; 2 -> "Beater"; 3 -> "Cage"
-        4 -> "Card Feed"; 5 -> "Beater Feed"; 6 -> "Coiler"
+        4 -> "Card Feed"; 5 -> "Beater Feed"; 6 -> "Coiler"; 8 -> "AF Feed"
         11 -> "MotherBoard"; 12 -> "Can Bus"; 13 -> "Lifts"; 14 -> "System"
         else -> "Unknown"
     }
@@ -398,12 +435,11 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
         val lengthLimit    = s.lengthLimit.toIntOrNull() ?: return null
         val cylSpeed       = s.cylSpeed.toIntOrNull() ?: return null
         val btrSpeed       = s.btrSpeed.toIntOrNull() ?: return null
-        val pickerCylSpeed = s.pickerCylSpeed.toIntOrNull() ?: return null
         val btrFeed        = s.btrFeed.toIntOrNull() ?: return null
         val afFeed         = s.afFeed.toIntOrNull() ?: return null
         return CardingProtocol.buildSettingsFrame(
             deliverySpeed, cardFeedRatio, lengthLimit,
-            cylSpeed, btrSpeed, pickerCylSpeed, btrFeed, afFeed, save,
+            cylSpeed, btrSpeed, btrFeed, afFeed, save,
         )
     }
 }

@@ -46,6 +46,8 @@ fun FlyerOptionsScreen(vm: FlyerViewModel) {
     val runState by vm.runState.collectAsState()
     val logEnabled by vm.logEnabled.collectAsState()
     val logMessage by vm.logMessage.collectAsState()
+    val readResult by vm.readResult.collectAsState()
+    val saveResult by vm.saveResult.collectAsState()
     val gearboxLeft by vm.gearboxLeft.collectAsState()
     val gearboxRight by vm.gearboxRight.collectAsState()
     var rtfDisplay by remember(settings.rtf) { mutableStateOf(settings.rtf) }
@@ -167,13 +169,15 @@ fun FlyerOptionsScreen(vm: FlyerViewModel) {
             }
         }
 
-        // ── Log banner overlay ──────────────────────────────────────────────
-        logMessage?.let {
-            SaveBanner(
-                message = it,
-                success = true,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+        // ── Banner overlay: log toggle, RTF receive (settings read) and RTF send (settings save) ──
+        Column(modifier = Modifier.align(Alignment.BottomCenter)) {
+            logMessage?.let { SaveBanner(message = it, success = true) }
+            readResult?.let {
+                SaveBanner(message = if (it) "Settings received" else "Settings not received", success = it)
+            }
+            saveResult?.let {
+                SaveBanner(message = if (it) "Settings saved successfully" else "Save failed", success = it)
+            }
         }
     }
 

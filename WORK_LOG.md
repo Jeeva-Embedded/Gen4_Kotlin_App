@@ -1,5 +1,5 @@
 # Gen4 Spinning Kotlin — Work Log
-Last updated: 2026-06-03
+Last updated: 2026-11-23
 
 ---
 
@@ -294,9 +294,27 @@ See `PHASE2_CORRECTIONS.md` for full details. Key items:
 14. ✅ Diagnosis stuck / motor keeps spinning after Stop — watchdog now treats any inbound frame (incl. 0x05 diagnosis frames) as keeping the BT link alive, so the socket is no longer torn down mid-diagnosis
 15. ✅ Release builds signed (`signingConfigs.release`) → installable `app-release.apk`
 
-**Still pending:**
+**Fixed in sessions 2026-07-16 → 2026-11-23:**
+16. ✅ Demo Mode ("No Bluetooth") button and `enterDemoMode()` removed
+17. ✅ Flyer pause reason codes matched to firmware (`2` Front Sliver Cut, `4` Lapping, `5` Back Sliver Cut; `3` unused) — back-cut pauses no longer show "Unknown". HMI reference Excel corrected to the same codes
+18. ✅ Flyer lift indicator now animates (600 ms tween) and shows in both Homing and Running; Production carousel card no longer repeats Layers / Lift L / Lift R
+19. ✅ Carding hardware sync (Picker Cylinder removed, Beater on a standard board):
+    - Picker Cylinder removed everywhere (setting, carousel page, Tests/PID lists, logging, TLV `0x85`, BT ID `0x07`); Settings frame is now 7 TLVs
+    - AF Feed BT motor ID stays `0x08` (confirmed against firmware `BT_Machine.h`); `8 → "AF Feed"` added to the error-source map
+    - Beater inverter→standard needed no app change (firmware sends the same TLVs for every motor)
+    - Ranges / defaults: Cylinder 300–1500 RPM (default 1000), Beater 300–1200 (default 1200), Card Feed Ratio 0.4–24, AF Feed 100–400 RPM (default 100)
+20. ✅ Carding Internal Parameters dialog corrected: Cylinder ×2 (ratio 0.5, ceiling 3000), Beater ×1 (ceiling 1200), Cage ×5 (was wrongly ×6.91), Coiler uses nominal tension draft 1.02 (was wrongly using Card Feed Ratio), AF Feed Motor RPM = setting × 3 added (ceiling 1200)
+21. ✅ Carding pause/error screens show "Pause Length (m)" / "Current Length": last production length is kept through Idle/Pause/Error and cleared on a new run; background Production polling while running (`requestCarouselPage`)
+22. ✅ Diagnosis: Carding, Draw Frame and Flyer Tests screens share `DiagnosisControls.kt` — Target RPM slider (150–1350) with typed box, Run Time slider 20–310 s (310 = infinity). Open Loop sends duty % (`RPM × 100 / 1500`), Closed Loop sends the exact RPM — Draw Frame and Flyer previously sent the raw 0–100 % in Closed Loop
+23. ✅ Flyer Options: RTF receive shows "Settings received", RTF send shows "Settings saved successfully" (failures: "Settings not received" / "Save failed")
+
+**Open items / notes:**
+- Firmware must match the app: `CYLINDER_GEAR_RATIO 0.5f`, `CheckUserSettings()` ranges (use `Carding-MainBoard_v9_fixed` or newer), Cage/Carding Feed current conversion
+- `CYLINDER_FEED_GB` is 50 in firmware but the mechanical spec sheet says 120 — unresolved, app mirrors the firmware (×50)
+- Firmware only sends production length when the Production page is requested, and not in pause/error frames; adding it to those frames would make the pause/error length exact and survive a reconnect
+- Carding diagnosis reply for the Carding Cylinder is built from `R[0]` while its live data lands in `ER[0]` — RPM/current may read 0 for the Cylinder (firmware issue)
+- Draw Frame and Flyer closed-loop diagnosis convention verified against Draw Frame firmware and the old Flutter app only; no Flyer firmware was available
 - Ring: Reset Grams Per Spindle button (opcode 0x0A)
-- Carding: Internal Parameters popup (derived RPM calculations)
 - Ring: Tilt bar lift animation in status screen (FlyerStatusScreen has it; Ring still pending)
 
 ---

@@ -9,7 +9,6 @@ object CardingProtocol {
     const val TLV_LENGTH_LIMIT: UByte = 0x82u
     const val TLV_CYL_SPEED: UByte = 0x83u
     const val TLV_BTR_SPEED: UByte = 0x84u
-    const val TLV_PICKER_CYL_SPEED: UByte = 0x85u
     const val TLV_BTR_FEED: UByte = 0x86u
     const val TLV_AF_FEED: UByte = 0x87u
 
@@ -35,7 +34,6 @@ object CardingProtocol {
     const val MOTOR_CYLINDER_FEED: UByte = 0x04u
     const val MOTOR_BEATER_FEED: UByte = 0x05u
     const val MOTOR_COILER: UByte = 0x06u
-    const val MOTOR_PICKER_CYLINDER: UByte = 0x07u
     const val MOTOR_AF_FEED: UByte = 0x08u
 
     // Carousel production ID
@@ -43,17 +41,16 @@ object CardingProtocol {
 
     // Field limits
     fun deliverySpeedValid(v: Float) = v in 2.5f..50f
-    fun cardFeedRatioValid(v: Float) = v in 0.4f..20f
+    fun cardFeedRatioValid(v: Float) = v in 0.4f..24f
     fun lengthLimitValid(v: Int) = v in 100..1000
-    fun cylSpeedValid(v: Int) = v in 300..875
-    fun btrSpeedValid(v: Int) = v in 300..650
-    fun pickerCylSpeedValid(v: Int) = v in 300..700
+    fun cylSpeedValid(v: Int) = v in 300..1500
+    fun btrSpeedValid(v: Int) = v in 300..1200
     fun btrFeedValid(v: Int) = v in 1..11
-    fun afFeedValid(v: Int) = v in 1..8
+    fun afFeedValid(v: Int) = v in 100..400
 
     fun buildSettingsFrame(
         deliverySpeed: Float, cardFeedRatio: Float, lengthLimit: Int,
-        cylSpeed: Int, btrSpeed: Int, pickerCylSpeed: Int, btrFeed: Int, afFeed: Int,
+        cylSpeed: Int, btrSpeed: Int, btrFeed: Int, afFeed: Int,
         save: Boolean,
     ): String {
         val subState: UByte = if (save) 0x00u else 0x01u
@@ -64,7 +61,6 @@ object CardingProtocol {
                 FrameCodec.buildTlvInt(TLV_LENGTH_LIMIT, lengthLimit.toUShort()),
                 FrameCodec.buildTlvInt(TLV_CYL_SPEED, cylSpeed.toUShort()),
                 FrameCodec.buildTlvInt(TLV_BTR_SPEED, btrSpeed.toUShort()),
-                FrameCodec.buildTlvInt(TLV_PICKER_CYL_SPEED, pickerCylSpeed.toUShort()),
                 FrameCodec.buildTlvInt(TLV_BTR_FEED, btrFeed.toUShort()),
                 FrameCodec.buildTlvInt(TLV_AF_FEED, afFeed.toUShort()),
             )

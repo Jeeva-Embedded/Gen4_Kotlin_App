@@ -30,12 +30,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gen4.spinning.core.protocol.FlyerProtocol
+import com.gen4.spinning.ui.components.DiagnosisSpeedAndTimeControls
 import com.gen4.spinning.ui.components.GradientButton
 import com.gen4.spinning.ui.components.StatusBox
+import com.gen4.spinning.ui.components.diagRpmToDutyPct
+import com.gen4.spinning.ui.components.rememberDiagnosisInputState
 import com.gen4.spinning.ui.theme.SpinColors
 
 private data class FlyerMotorEntry(val label: String, val id: UByte, val isLift: Boolean = false)
@@ -61,8 +65,8 @@ fun FlyerTestsScreen(vm: FlyerViewModel) {
     var controlIndex by remember { mutableIntStateOf(0) }
     var directionIndex by remember { mutableIntStateOf(0) }
     var liftCmdIndex by remember { mutableIntStateOf(0) }
-    var speedPct by remember { mutableFloatStateOf(50f) }
-    var durationSec by remember { mutableFloatStateOf(5f) }
+    val diagInput = rememberDiagnosisInputState()
+    val focusManager = LocalFocusManager.current
     var bedDistance by remember { mutableFloatStateOf(10f) }
 
     var motorExpanded by remember { mutableStateOf(false) }
@@ -162,19 +166,7 @@ fun FlyerTestsScreen(vm: FlyerViewModel) {
         Spacer(Modifier.height(16.dp))
 
         if (!isLift) {
-            Text("Speed: ${speedPct.toInt()}%", fontSize = 14.sp)
-            Slider(
-                value = speedPct, onValueChange = { speedPct = it }, valueRange = 0f..100f,
-                colors = SliderDefaults.colors(thumbColor = SpinColors.LightGreen, activeTrackColor = SpinColors.LightGreen),
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            Text("Duration: ${durationSec.toInt()} s", fontSize = 14.sp)
-            Slider(
-                value = durationSec, onValueChange = { durationSec = it }, valueRange = 1f..60f,
-                colors = SliderDefaults.colors(thumbColor = SpinColors.Blue, activeTrackColor = SpinColors.Blue),
-            )
+            DiagnosisSpeedAndTimeControls(state = diagInput, openLoop = controlIndex == 0)
 
             Spacer(Modifier.height(8.dp))
         }
@@ -182,6 +174,9 @@ fun FlyerTestsScreen(vm: FlyerViewModel) {
         GradientButton(
             text = "RUN DIAGNOSE",
             onClick = {
+                val rpm = diagInput.commitRpm()
+                val runSec = diagInput.commitRunSec()
+                focusManager.clearFocus()
                 val motor = flyerMotors[motorIndex]
                 vm.startDiagnosis(motor.label)
                 // Lift: control auto-set (BOTH=Closed, Left/Right=Open); direction UP=0x01 DOWN=0x00
@@ -196,7 +191,9 @@ fun FlyerTestsScreen(vm: FlyerViewModel) {
                     if (directionIndex == 0) 0x00u else 0x01u
                 }
                 val bed = if (isLift) bedDistance.toInt() else null
-                vm.sendDiagnostic(motor.id, control, dir, speedPct.toInt(), durationSec.toInt(), bed)
+                // Firmware reads this TLV as duty % in open loop and as target RPM in closed loop.
+                val speed = if (controlIndex == 0) diagRpmToDutyPct(rpm) else rpm
+                vm.sendDiagnostic(motor.id, control, dir, speed, runSec, bed)
             },
             modifier = Modifier.fillMaxWidth(),
         )

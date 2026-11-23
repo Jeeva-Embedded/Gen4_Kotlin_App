@@ -10,7 +10,7 @@ Kotlin + Jetpack Compose Android app for monitoring and controlling Gen4 spinnin
 |---|---|
 | **Draw Frame (DF)** | Delivery speed, draft, length limit, ramp times, creel tension factor; AL sensor state; Auto-Leveller settings + calibration (opcode 0x11–0x16) |
 | **Flyer Frame** | 13 settings (spindle speed, draft, TPI, RTF, layers, lift geometry); live left/right lift position; gearbox teach-in; front/back cut counts |
-| **Carding (Blow Card)** | 8 settings (delivery speed, card feed ratio, cylinder/beater speeds, feed params); duct + coiler sensor display; internal RPM calculations |
+| **Carding (Blow Card)** | 7 settings (delivery speed, card feed ratio, cylinder/beater speeds, beater feed, AF feed RPM); duct + coiler sensor display; Internal Parameters dialog (derived motor RPMs); production length kept on screen through pause/error |
 | **Ring Doubler** | 8 settings (yarn count, spindle speed, TPI, package geometry); live doff-percent weight; output yarn diameter auto-calculation |
 
 All 4 machines share: live run-state display, motor carousel telemetry (RPM / current / temperatures / power / output metres), motor diagnostics (open-loop + closed-loop), PID editing, CSV logging, and RTF toggle.
@@ -60,10 +60,12 @@ app/src/main/kotlin/com/gen4/spinning/
 │   │   ├── Color.kt            — SpinColors palette
 │   │   └── Theme.kt            — Gen4SpinningTheme (Material3)
 │   ├── components/
-│   │   └── SharedComponents.kt — GradientAppBar, StatusBox, SensorIndicator,
-│   │                             FieldInput, SaveBanner, SettingsToolbar, DisconnectedScreen
+│   │   ├── SharedComponents.kt — GradientAppBar, StatusBox, SensorIndicator,
+│   │   │                         FieldInput, SaveBanner, SettingsToolbar, DisconnectedScreen
+│   │   └── DiagnosisControls.kt — Target RPM slider + typed box and Run Time slider, shared by the
+│   │                             Carding / Draw Frame / Flyer Tests screens
 │   └── screens/
-│       ├── SplashScreen.kt     — Logo splash, 2.5 s
+│       ├── SplashScreen.kt     — Logo splash, 2 s
 │       ├── SelectMachineScreen.kt — 2-column machine tile grid + drawer (Log Files / Exit)
 │       ├── BluetoothScreen.kt  — BT enable toggle + open device list
 │       ├── SelectDeviceScreen.kt — Bonded device list
@@ -71,13 +73,13 @@ app/src/main/kotlin/com/gen4/spinning/
 │
 ├── machines/
 │   ├── carding/
-│   │   ├── CardingViewModel.kt — Settings (8 fields), RunState, frame dispatch, logFetchJob
+│   │   ├── CardingViewModel.kt — Settings (7 fields), RunState (incl. last production length), frame dispatch, logFetchJob
 │   │   ├── CardingDashboard.kt — 4-tab nav (Status / Settings / Tests / Options)
-│   │   ├── CardingStatusScreen.kt — Live status: speed, sensors, carousel
-│   │   ├── CardingCarousel.kt  — 9-page HorizontalPager motor telemetry
-│   │   ├── CardingSettingsScreen.kt — 8 FieldInput widgets
-│   │   ├── CardingTestsScreen.kt — Motor / Control / Direction dropdowns + sliders
-│   │   └── CardingOptionsScreen.kt — RTF switch + CSV log toggle
+│   │   ├── CardingStatusScreen.kt — Live status: speed, sensors, carousel; Pause Length / Current Length on pause/error
+│   │   ├── CardingCarousel.kt  — 8-page HorizontalPager motor telemetry
+│   │   ├── CardingSettingsScreen.kt — 7 FieldInput widgets + Internal Parameters dialog
+│   │   ├── CardingTestsScreen.kt — Motor / Control / Direction dropdowns + shared RPM / run-time controls
+│   │   └── CardingOptionsScreen.kt — CSV log toggle + Reset Length Counter
 │   │
 │   ├── df/
 │   │   ├── DfViewModel.kt      — Settings (6 fields), RunState + AL state, logFetchJob
@@ -86,7 +88,7 @@ app/src/main/kotlin/com/gen4/spinning/
 │   │   ├── DfCarousel.kt       — 4-page carousel (Production, FrontRoller, BackRoller, Creel)
 │   │   ├── DfSettingsScreen.kt — 6 FieldInput widgets
 │   │   ├── DfAlSettingsScreen.kt — Kp, Sliver thresholds, target g/m; AL GET/SAVE + calibration
-│   │   ├── DfTestsScreen.kt    — Motor diagnosis
+│   │   ├── DfTestsScreen.kt    — Motor diagnosis (shared RPM / run-time controls)
 │   │   └── DfOptionsScreen.kt  — AL toggle + calibration + RTF + log
 │   │
 │   ├── flyer/
@@ -95,8 +97,8 @@ app/src/main/kotlin/com/gen4/spinning/
 │   │   ├── FlyerStatusScreen.kt — Lift bar animation, layers, cut counts, carousel
 │   │   ├── FlyerCarousel.kt    — 10-page carousel (all motors + production)
 │   │   ├── FlyerSettingsScreen.kt — 13 FieldInput widgets + Reset Length button
-│   │   ├── FlyerTestsScreen.kt — Lift motors: LiftCommand + BedDistance slider
-│   │   └── FlyerOptionsScreen.kt — Gearbox teach-in + RTF + log
+│   │   ├── FlyerTestsScreen.kt — Motors: shared RPM / run-time controls; Lift motors: LiftCommand + BedDistance slider
+│   │   └── FlyerOptionsScreen.kt — Gearbox teach-in + RTF (send/receive show "Settings saved successfully" / "Settings received") + log
 │   │
 │   └── ring/
 │       ├── RingViewModel.kt    — Settings (8 fields), RunState (weight/doff%), calcOutputYarnDia()
@@ -194,8 +196,10 @@ Full protocol reference (all TLVs, all machines) is documented in `Gen4_HMI_BT_P
 
 ### Diagnostics
 - Available for all motors on all 4 machines
-- Start: `drainTxQueue()` → send opcode `0x04` (SS=`0x01`) with motor ID, direction, control type, speed %, duration
-- Lift motors (Flyer/Ring): use `BedDistance` TLV instead of speed%/duration
+- Start: `drainTxQueue()` → send opcode `0x04` (SS=`0x01`) with motor ID, direction, control type, speed value, run time
+- Carding, Draw Frame and Flyer Tests screens share one input (`DiagnosisControls.kt`): Target RPM slider (150–1350) with a box to type the RPM, and a Run Time slider (20–310 s; the far end, sent as 310, means "infinity")
+- The speed TLV (`0x42`) is read by the firmware as **duty %** in Open Loop and as **target RPM** in Closed Loop (full scale 1500 RPM). The app sends `RPM × 100 / 1500` in Open Loop and the exact RPM in Closed Loop
+- Lift motors (Flyer/Ring): use `BedDistance` TLV instead of speed/run time
 - Live response: opcode `0x05` — RPM, PWM, current, power
 - Stop: `drainTxQueue()` → send opcode `0x04` (SS=`0x06`) **3×** for reliability
 - `logFetchJob` pauses carousel sends while `isDiagnosing=true` to avoid BT queue flooding
@@ -204,6 +208,26 @@ Full protocol reference (all TLVs, all machines) is documented in `Gen4_HMI_BT_P
 - 1 s snapshot interval; `logFetchJob` ensures all motor data is populated before writing
 - Files saved to app-private storage; browsable via the **Log Files** drawer item
 - Board logging flag toggled via opcode `0x0C`
+
+### Carding Motors (Blow Card)
+
+The Picker Cylinder was removed from the machine, so Carding now has 7 motors. BT motor IDs are the carousel / diagnosis / PID / log IDs; the same IDs are used as the error source for a motor fault. CAN addresses are firmware-internal.
+
+| Motor | BT ID | CAN | App setting (range) | Gearbox → motor RPM |
+|---|---|---|---|---|
+| Carding Cylinder | `0x01` | `0x02` | Cylinder Speed 300–1500 RPM (idle only) | ratio 0.5 → motor = setting × 2 |
+| Beater Cylinder | `0x02` | `0x03` | Beater Speed 300–1200 RPM (idle only) | ratio 1 (direct) → motor = setting × 1 |
+| Cage | `0x03` | `0x04` | derived from Delivery Speed 2.5–50 m/min | shaft = speed × 1000 ÷ 213.63; motor = shaft × 5 |
+| Carding Feed | `0x04` | `0x05` | Card Feed Ratio 0.4–24 | motor = ratio × 50 |
+| Beater Feed | `0x05` | `0x06` | Beater Feed 1–11 | motor = level × 120 |
+| Coiler | `0x06` | `0x07` | derived from Delivery Speed and the machine's tension-draft knob | ÷194.779 ÷1.656 × 6.91 |
+| AF Feed | `0x08` | `0x09` | AF Feed 100–400 RPM (default 100) | motor = setting × 3 |
+
+- The Settings frame carries 7 TLVs (`0x80`–`0x84`, `0x86`, `0x87`); the old Picker Cylinder TLV (`0x85`) and BT ID `0x07` are retired. AF Feed's BT ID stays `0x08`.
+- Beater Cylinder now uses a standard motor board, but the firmware sends the same motor-temp / MOSFET-temp / current / RPM TLVs for every motor, so the app needed no format change.
+- The Internal Parameters dialog (Settings → Parameters) shows each derived motor RPM and turns red above the ceiling of the valid range (Cylinder 3000, Beater 1200, AF Feed 1200, others 1450). The Coiler value is an estimate: the tension-draft knob is not sent over Bluetooth, so the nominal 1.02 is used.
+- Production length is computed by the firmware (delivery speed integrated over time while running) and sent only when the Production carousel page is requested. The app keeps the last value and shows it as "Pause Length (m)" / "Current Length" on pause and error; it clears when a new run starts. While running, the app requests the Production page in the background so the value stays current.
+- Firmware must match these limits and ratios (`CYLINDER_GEAR_RATIO 0.5f`, `CheckUserSettings()` ranges). Use `Carding-MainBoard_v9_fixed` or newer; older v9 builds still limit Card Feed Ratio to 20 and Cylinder Speed below the new range.
 
 ### Auto-Leveller (Draw Frame only)
 - GET current AL settings: opcode `0x13` (SS=`0x01`)
@@ -227,6 +251,14 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 ```
 
 **APK output:** `app\build\outputs\apk\debug\app-debug.apk`
+
+### Signed release build
+
+```powershell
+.\gradlew.bat assembleRelease
+```
+
+**APK output:** `app\build\outputs\apk\release\app-release.apk` — signed with the release keystore configured in `app/build.gradle` (`signingConfigs.release`, key file `gen4-release.jks`).
 
 ### Runtime Permissions
 On first launch Android will prompt:

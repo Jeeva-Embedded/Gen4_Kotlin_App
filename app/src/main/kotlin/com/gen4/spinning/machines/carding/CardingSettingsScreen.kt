@@ -30,19 +30,17 @@ private fun validateSettings(settings: CardingSettings): String? {
     val deliverySpeed = settings.deliverySpeed.toDoubleOrNull() ?: return "Invalid delivery speed"
     if (deliverySpeed < 2.5 || deliverySpeed > 50.0) return "Delivery speed must be between 2.5 and 50 m/min."
     val cardFeedRatio = settings.cardFeedRatio.toDoubleOrNull() ?: return "Invalid card feed ratio"
-    if (cardFeedRatio < 0.4 || cardFeedRatio > 20.0) return "Card feed ratio must be between 0.4 and 20."
+    if (cardFeedRatio < 0.4 || cardFeedRatio > 24.0) return "Card feed ratio must be between 0.4 and 24."
     val lengthLimit = settings.lengthLimit.toIntOrNull() ?: return "Invalid length limit"
     if (lengthLimit < 100 || lengthLimit > 1000) return "Length limit must be between 100 and 1000 m."
     val cylSpeed = settings.cylSpeed.toIntOrNull() ?: return "Invalid cylinder speed"
-    if (cylSpeed < 300 || cylSpeed > 875) return "Cylinder speed must be between 300 and 875 RPM."
+    if (cylSpeed < 300 || cylSpeed > 1500) return "Cylinder speed must be between 300 and 1500 RPM."
     val btrSpeed = settings.btrSpeed.toIntOrNull() ?: return "Invalid beater speed"
-    if (btrSpeed < 300 || btrSpeed > 650) return "Beater speed must be between 300 and 650 RPM."
-    val pickerCylSpeed = settings.pickerCylSpeed.toIntOrNull() ?: return "Invalid picker cylinder speed"
-    if (pickerCylSpeed < 300 || pickerCylSpeed > 700) return "Picker cylinder speed must be between 300 and 700 RPM."
+    if (btrSpeed < 300 || btrSpeed > 1200) return "Beater speed must be between 300 and 1200 RPM."
     val btrFeed = settings.btrFeed.toIntOrNull() ?: return "Invalid beater feed"
     if (btrFeed < 1 || btrFeed > 11) return "Beater feed must be between 1 and 11."
     val afFeed = settings.afFeed.toIntOrNull() ?: return "Invalid AF feed"
-    if (afFeed < 1 || afFeed > 8) return "AF feed must be between 1 and 8."
+    if (afFeed < 100 || afFeed > 400) return "AF feed must be between 100 and 400 RPM."
     return null
 }
 
@@ -109,20 +107,13 @@ fun CardingSettingsScreen(vm: CardingViewModel, onNavigatePid: () -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
             FieldInput(
-                label = "Picker Cylinder Speed (RPM)",
-                value = settings.pickerCylSpeed,
-                onValueChange = { vm.updateSettings(settings.copy(pickerCylSpeed = it)) },
-                enabled = isIdle,
-            )
-            Spacer(Modifier.height(8.dp))
-            FieldInput(
                 label = "Beater Feed",
                 value = settings.btrFeed,
                 onValueChange = { vm.updateSettings(settings.copy(btrFeed = it)) },
             )
             Spacer(Modifier.height(8.dp))
             FieldInput(
-                label = "AF Feed",
+                label = "AF Feed (RPM)",
                 value = settings.afFeed,
                 onValueChange = { vm.updateSettings(settings.copy(afFeed = it)) },
             )
@@ -161,15 +152,21 @@ private fun CardingInternalParamsDialog(settings: CardingSettings, onDismiss: ()
     val cylSpeed = settings.cylSpeed.toDoubleOrNull()
     val btrSpeed = settings.btrSpeed.toDoubleOrNull()
     val btrFeed = settings.btrFeed.toDoubleOrNull()
+    val afFeed = settings.afFeed.toDoubleOrNull()
 
-    val cylinderMotorRPM     = cylSpeed?.let { it * 4.0 }
-    val beaterMotorRPM       = btrSpeed?.let { it * 4.0 }
+    val cylinderMotorRPM     = cylSpeed?.let { it * 2.0 }
+    val beaterMotorRPM       = btrSpeed?.let { it * 1.0 }
     val cylinderFeedMotorRPM = cardFeedRatio?.let { it * 50.0 }
     val beaterFeedMotorRPM   = btrFeed?.let { it * 120.0 }
-    val cageMotorRPM         = deliverySpeed?.let { (it * 1000.0 / 213.63) * 6.91 }
-    val coilerMotorRPM       = if (deliverySpeed != null && cardFeedRatio != null) {
-        ((deliverySpeed * 1000.0 * cardFeedRatio) / 194.779) / 1.656 * 6.91
-    } else null
+    val afFeedMotorRPM       = afFeed?.let { it * 3.0 }
+    val cageMotorRPM         = deliverySpeed?.let { (it * 1000.0 / 213.63) * 5.0 }
+    // Coiler RPM depends on the machine's physical tension-draft knob, which isn't sent
+    // over BT — this uses the firmware's nominal draft (1.02) as an approximation, not
+    // Card Feed Ratio (which is a different setting entirely and was wired in by mistake).
+    val nominalTensionDraft  = 1.02
+    val coilerMotorRPM       = deliverySpeed?.let {
+        ((it * 1000.0 * nominalTensionDraft) / 194.779) / 1.656 * 6.91
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -177,10 +174,11 @@ private fun CardingInternalParamsDialog(settings: CardingSettings, onDismiss: ()
         title = { Text("Internal Parameters", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                ParamRow("Cylinder Motor RPM",      cylinderMotorRPM,     "%.0f", warnAbove = 3500.0)
-                ParamRow("Beater Motor RPM",        beaterMotorRPM,       "%.0f", warnAbove = 3500.0)
+                ParamRow("Cylinder Motor RPM",      cylinderMotorRPM,     "%.0f", warnAbove = 3000.0)
+                ParamRow("Beater Motor RPM",        beaterMotorRPM,       "%.0f", warnAbove = 1200.0)
                 ParamRow("Cylinder Feed Motor RPM", cylinderFeedMotorRPM, "%.0f")
                 ParamRow("Beater Feed Motor RPM",   beaterFeedMotorRPM,   "%.0f")
+                ParamRow("AF Feed Motor RPM",       afFeedMotorRPM,       "%.0f", warnAbove = 1200.0)
                 ParamRow("Cage Motor RPM",          cageMotorRPM,         "%.0f")
                 ParamRow("Coiler Motor RPM",        coilerMotorRPM,       "%.0f")
             }

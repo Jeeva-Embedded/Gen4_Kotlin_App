@@ -29,6 +29,8 @@ private fun substateLabel(s: UByte): String = when (s) {
     else             -> "Unknown"
 }
 
+private fun lengthText(length: Float?): String = if (length != null) "${"%.1f".format(length)} m" else "-"
+
 @Composable
 fun CardingStatusScreen(vm: CardingViewModel) {
     val runState by vm.runState.collectAsState()
@@ -100,6 +102,12 @@ fun CardingStatusScreen(vm: CardingViewModel) {
                 when {
                     isPaused -> {
                         StatusBox(
+                            label = "Pause Length (m)",
+                            value = lengthText(runState.productionLength),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        StatusBox(
                             label = "Carding Duct",
                             value = if (runState.coilerSensor) "Open" else "Blocked",
                             modifier = Modifier.fillMaxWidth(),
@@ -137,6 +145,12 @@ fun CardingStatusScreen(vm: CardingViewModel) {
                         )
                     }
                     isError -> {
+                        StatusBox(
+                            label = "Current Length",
+                            value = lengthText(runState.productionLength),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
                         StatusBox(
                             label = "Error Information",
                             value = "${runState.errorInformation} (${runState.errorCode})",

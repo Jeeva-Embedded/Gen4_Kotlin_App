@@ -44,7 +44,6 @@ private val pages = listOf(
     CarouselPage(CardingProtocol.MOTOR_CYLINDER_FEED,     "Cylinder Feed"),
     CarouselPage(CardingProtocol.MOTOR_BEATER_FEED,       "Beater Feed"),
     CarouselPage(CardingProtocol.MOTOR_COILER,            "Coiler"),
-    CarouselPage(CardingProtocol.MOTOR_PICKER_CYLINDER,   "Picker Cylinder"),
     CarouselPage(CardingProtocol.MOTOR_AF_FEED,           "AF Feed"),
 )
 
@@ -57,7 +56,7 @@ fun CardingCarousel(vm: CardingViewModel) {
 
     LaunchedEffect(pagerState.currentPage) {
         while (true) {
-            vm.sendCarouselRequest(pages[pagerState.currentPage].motorId)
+            vm.requestCarouselPage(pages[pagerState.currentPage].motorId)
             delay(2_000)
         }
     }

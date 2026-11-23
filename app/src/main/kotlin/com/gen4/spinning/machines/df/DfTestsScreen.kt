@@ -14,25 +14,26 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gen4.spinning.core.protocol.DfProtocol
+import com.gen4.spinning.ui.components.DiagnosisSpeedAndTimeControls
 import com.gen4.spinning.ui.components.GradientButton
 import com.gen4.spinning.ui.components.StatusBox
+import com.gen4.spinning.ui.components.diagRpmToDutyPct
+import com.gen4.spinning.ui.components.rememberDiagnosisInputState
 import com.gen4.spinning.ui.theme.SpinColors
 
 private data class DfMotorEntry(val label: String, val id: UByte)
@@ -52,8 +53,8 @@ fun DfTestsScreen(vm: DfViewModel) {
     var motorIndex by remember { mutableIntStateOf(0) }
     var controlIndex by remember { mutableIntStateOf(0) }
     var directionIndex by remember { mutableIntStateOf(0) }
-    var speedPct by remember { mutableFloatStateOf(50f) }
-    var durationSec by remember { mutableFloatStateOf(5f) }
+    val diagInput = rememberDiagnosisInputState()
+    val focusManager = LocalFocusManager.current
 
     var motorExpanded by remember { mutableStateOf(false) }
     var controlExpanded by remember { mutableStateOf(false) }
@@ -119,33 +120,25 @@ fun DfTestsScreen(vm: DfViewModel) {
 
         Spacer(Modifier.height(16.dp))
 
-        Text("Speed: ${speedPct.toInt()}%", fontSize = 14.sp)
-        Slider(
-            value = speedPct, onValueChange = { speedPct = it }, valueRange = 0f..100f,
-            colors = SliderDefaults.colors(thumbColor = SpinColors.LightGreen, activeTrackColor = SpinColors.LightGreen),
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        Text("Duration: ${durationSec.toInt()} s", fontSize = 14.sp)
-        Slider(
-            value = durationSec, onValueChange = { durationSec = it }, valueRange = 1f..60f,
-            colors = SliderDefaults.colors(thumbColor = SpinColors.Blue, activeTrackColor = SpinColors.Blue),
-        )
+        DiagnosisSpeedAndTimeControls(state = diagInput, openLoop = controlIndex == 0)
 
         Spacer(Modifier.height(24.dp))
 
         GradientButton(
             text = "RUN DIAGNOSE",
             onClick = {
+                val rpm = diagInput.commitRpm()
+                val runSec = diagInput.commitRunSec()
+                focusManager.clearFocus()
                 val motor = dfMotors[motorIndex]
                 vm.startDiagnosis(motor.label)
                 vm.sendDiagnostic(
                     motorId     = motor.id,
                     controlType = if (controlIndex == 0) 0x01u else 0x02u,
                     direction   = if (directionIndex == 0) 0x00u else 0x01u,
-                    speedPct    = speedPct.toInt(),
-                    durationSec = durationSec.toInt(),
+                    // Firmware reads this TLV as duty % in open loop and as target RPM in closed loop.
+                    speedPct    = if (controlIndex == 0) diagRpmToDutyPct(rpm) else rpm,
+                    durationSec = runSec,
                 )
             },
             modifier = Modifier.fillMaxWidth(),
