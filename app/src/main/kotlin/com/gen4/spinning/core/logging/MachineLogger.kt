@@ -25,6 +25,7 @@ val cardingMotorNames: Map<UByte, String> = mapOf(
     0x05u.toUByte() to "Beater Feed",
     0x06u.toUByte() to "Coiler",
     0x08u.toUByte() to "AF Feed",
+    0x09u.toUByte() to "Suction Motor",
     0x0Au.toUByte() to "Production",
 )
 

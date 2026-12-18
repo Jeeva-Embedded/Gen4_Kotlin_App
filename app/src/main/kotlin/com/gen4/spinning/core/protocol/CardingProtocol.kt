@@ -11,6 +11,7 @@ object CardingProtocol {
     const val TLV_BTR_SPEED: UByte = 0x84u
     const val TLV_BTR_FEED: UByte = 0x86u
     const val TLV_AF_FEED: UByte = 0x87u
+    const val TLV_SUCTION_SPEED: UByte = 0x89u   // 0x85 (old picker cylinder) stays retired; 0x88 unused
 
     // Running state TLV types
     const val TLV_LEFT_LIFT: UByte = 0x01u
@@ -35,6 +36,7 @@ object CardingProtocol {
     const val MOTOR_BEATER_FEED: UByte = 0x05u
     const val MOTOR_COILER: UByte = 0x06u
     const val MOTOR_AF_FEED: UByte = 0x08u
+    const val MOTOR_SUCTION: UByte = 0x09u       // BT_SUCTION; no carousel/live page
 
     // Carousel production ID
     const val CAROUSEL_PRODUCTION: UByte = 0x0Au
@@ -47,10 +49,12 @@ object CardingProtocol {
     fun btrSpeedValid(v: Int) = v in 300..1200
     fun btrFeedValid(v: Int) = v in 1..11
     fun afFeedValid(v: Int) = v in 100..400
+    fun suctionSpeedValid(v: Int) = v in 100..1200
 
+    // The firmware accepts a settings frame only when it carries exactly 8 TLVs.
     fun buildSettingsFrame(
         deliverySpeed: Float, cardFeedRatio: Float, lengthLimit: Int,
-        cylSpeed: Int, btrSpeed: Int, btrFeed: Int, afFeed: Int,
+        cylSpeed: Int, btrSpeed: Int, btrFeed: Int, afFeed: Int, suctionSpeed: Int,
         save: Boolean,
     ): String {
         val subState: UByte = if (save) 0x00u else 0x01u
@@ -63,6 +67,7 @@ object CardingProtocol {
                 FrameCodec.buildTlvInt(TLV_BTR_SPEED, btrSpeed.toUShort()),
                 FrameCodec.buildTlvInt(TLV_BTR_FEED, btrFeed.toUShort()),
                 FrameCodec.buildTlvInt(TLV_AF_FEED, afFeed.toUShort()),
+                FrameCodec.buildTlvInt(TLV_SUCTION_SPEED, suctionSpeed.toUShort()),
             )
         )
     }

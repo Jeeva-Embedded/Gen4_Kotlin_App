@@ -41,6 +41,8 @@ private fun validateSettings(settings: CardingSettings): String? {
     if (btrFeed < 1 || btrFeed > 11) return "Beater feed must be between 1 and 11."
     val afFeed = settings.afFeed.toIntOrNull() ?: return "Invalid AF feed"
     if (afFeed < 100 || afFeed > 400) return "AF feed must be between 100 and 400 RPM."
+    val suctionRpm = settings.suctionRpm.toIntOrNull() ?: return "Invalid suction motor speed"
+    if (suctionRpm < 100 || suctionRpm > 1200) return "Suction motor speed must be between 100 and 1200 RPM."
     return null
 }
 
@@ -116,6 +118,18 @@ fun CardingSettingsScreen(vm: CardingViewModel, onNavigatePid: () -> Unit) {
                 label = "AF Feed (RPM)",
                 value = settings.afFeed,
                 onValueChange = { vm.updateSettings(settings.copy(afFeed = it)) },
+            )
+            Spacer(Modifier.height(8.dp))
+            FieldInput(
+                label = "Suction Motor Speed (RPM)",
+                value = settings.suctionRpm,
+                onValueChange = { vm.updateSettings(settings.copy(suctionRpm = it)) },
+            )
+            Text(
+                text = "Applies from the next start",
+                fontSize = 12.sp,
+                color = Color.Gray,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp),
             )
             Spacer(Modifier.height(16.dp))
         }

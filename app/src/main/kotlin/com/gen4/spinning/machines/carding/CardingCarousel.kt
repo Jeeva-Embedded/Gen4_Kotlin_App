@@ -20,9 +20,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gen4.spinning.core.protocol.CardingProtocol
 import com.gen4.spinning.ui.theme.SpinColors
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 private data class CarouselPage(val motorId: UByte, val label: String)
 
@@ -45,6 +47,7 @@ private val pages = listOf(
     CarouselPage(CardingProtocol.MOTOR_BEATER_FEED,       "Beater Feed"),
     CarouselPage(CardingProtocol.MOTOR_COILER,            "Coiler"),
     CarouselPage(CardingProtocol.MOTOR_AF_FEED,           "AF Feed"),
+    CarouselPage(CardingProtocol.MOTOR_SUCTION,           "Suction Motor"),
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -54,12 +57,14 @@ fun CardingCarousel(vm: CardingViewModel) {
     val runState by vm.runState.collectAsState()
     val pagerState = rememberPagerState(pageCount = { pages.size })
 
-    LaunchedEffect(pagerState.currentPage) {
-        while (true) {
-            vm.requestCarouselPage(pages[pagerState.currentPage].motorId)
-            delay(2_000)
+    // Select the visible page once per swipe; the view model keeps it selected so values update
+    // continuously instead of being re-requested (and interrupted) on a timer.
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }.distinctUntilChanged().collect { index ->
+            vm.showCarouselPage(pages[index].motorId)
         }
     }
+    DisposableEffect(Unit) { onDispose { vm.showCarouselPage(null) } }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,

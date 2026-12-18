@@ -66,6 +66,7 @@ private fun motorList(machine: String): List<PidMotor> = when (machine) {
         PidMotor("Beater Feed",     0x05u),
         PidMotor("Coiler",          0x06u),
         PidMotor("AF Feed",         0x08u),
+        PidMotor("Suction Motor",   0x09u),
     )
     "df" -> listOf(
         PidMotor("Front Roller", 0x01u),

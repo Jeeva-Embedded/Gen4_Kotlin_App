@@ -1,0 +1,61 @@
+==========================================================
+ Gen4_Kotlin_App — Build & Run Commands (Windows PowerShell)
+==========================================================
+
+Open PowerShell, then go to the project folder:
+
+    cd "C:\Users\Jeeva\Desktop\Gen4 Apps and Websites\Gen4_Kotlin_App"
+
+----------------------------------------------------------
+1) SET ENVIRONMENT (run these 3 lines first, each new terminal)
+----------------------------------------------------------
+$env:JAVA_HOME    = "C:\Program Files\Android\Android Studio\jbr"
+$env:ANDROID_HOME = "C:\Users\Jeeva\AppData\Local\Android\Sdk"
+$env:PATH         = "$env:JAVA_HOME\bin;$env:PATH"
+
+(JAVA_HOME pointing to Android Studio's bundled JBR is the important
+ one — it is what lets gradlew find Java.)
+
+----------------------------------------------------------
+2) BUILD THE DEBUG APK
+----------------------------------------------------------
+.\gradlew.bat assembleDebug
+
+   APK is created at:
+   app\build\outputs\apk\debug\app-debug.apk
+
+----------------------------------------------------------
+OTHER USEFUL COMMANDS
+----------------------------------------------------------
+# Clean build (delete old outputs, then rebuild)
+.\gradlew.bat clean assembleDebug
+
+# Build with plain readable console output
+.\gradlew.bat assembleDebug --console=plain
+
+# Install directly onto a connected/USB-debugging phone
+.\gradlew.bat installDebug
+
+# List connected devices (needs Android platform-tools on PATH)
+adb devices
+
+# Install the built APK manually onto a device
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+
+# Build a release (unsigned) APK
+.\gradlew.bat assembleRelease
+
+# Stop the Gradle background daemon if a build hangs
+.\gradlew.bat --stop
+
+----------------------------------------------------------
+NOTES
+----------------------------------------------------------
+- First build after a "clean" or daemon restart takes ~3 minutes;
+  later builds are faster.
+- The warning "SDK XML version 4..." is harmless and can be ignored.
+- local.properties already contains the SDK path:
+      sdk.dir=C:/Users/Jeeva/AppData/Local/Android/Sdk
+- If you ever move the project, that SDK path and the JAVA_HOME
+  path above are the two things to re-check.
+==========================================================

@@ -46,6 +46,7 @@ private val cardingMotors = listOf(
     MotorEntry("Beater Feed",    CardingProtocol.MOTOR_BEATER_FEED),
     MotorEntry("Coiler",         CardingProtocol.MOTOR_COILER),
     MotorEntry("AF Feed",        CardingProtocol.MOTOR_AF_FEED),
+    MotorEntry("Suction Motor",  CardingProtocol.MOTOR_SUCTION),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -152,7 +152,7 @@ fun DfOptionsScreen(vm: DfViewModel) {
                     onClick = {
                         val ok = vm.sendAlSave()
                         validationError = if (ok) null else
-                            "Check: KP (0 < KP ≤ 1), Sliver N+1 < Sliver N < Sliver N-1, Target (4 < g/m ≤ 6)"
+                            "Check: KP (0 < KP ≤ 1), Sliver N+1 < Sliver N < Sliver N-1, Target (4 ≤ g/m ≤ 7)"
                     },
                     modifier = Modifier.weight(1f),
                 )

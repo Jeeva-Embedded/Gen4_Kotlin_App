@@ -466,7 +466,7 @@ class DfViewModel(app: Application, private val repository: BtSessionRepository)
         if (kp <= 0f || kp > 1f)       return false
         if (sliver6 >= sliver5)         return false
         if (sliver5 >= sliver4)         return false
-        if (target <= 4f || target > 6f) return false
+        if (target < 4f || target > 7f) return false
         alSavePending = true
         repository.sendFrame(DfProtocol.buildAlSaveFrame(kp, sliver6, sliver5, sliver4, target))
         viewModelScope.launch {
