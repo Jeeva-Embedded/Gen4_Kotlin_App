@@ -33,6 +33,7 @@ private fun deviceName(device: BluetoothDevice): String {
 
 @Composable
 fun SelectDeviceScreen(
+    machine: String,
     repository: BtSessionRepository,
     onDeviceSelected: () -> Unit,
     onBack: () -> Unit,
@@ -84,7 +85,7 @@ fun SelectDeviceScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                repository.connect(device)
+                                repository.connect(device, machine)
                                 onDeviceSelected()
                             },
                     )

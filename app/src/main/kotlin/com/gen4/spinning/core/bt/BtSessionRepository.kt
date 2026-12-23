@@ -2,20 +2,14 @@ package com.gen4.spinning.core.bt
 
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothSocket
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ClosedReceiveChannelException
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -24,10 +18,18 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
+
+/** The serial link to a board. An interface so the session logic can be tested without a phone. */
+interface BtLink {
+    val input: InputStream
+    val output: OutputStream
+    fun connect()
+    fun close()
+}
 
 class BtSessionRepository(private val bluetoothAdapter: BluetoothAdapter?) {
 
@@ -35,6 +37,9 @@ class BtSessionRepository(private val bluetoothAdapter: BluetoothAdapter?) {
         private const val TAG = "BtSession"
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private const val RX_BUFFER_SIZE = 512
+        // The boards parse one frame per UART burst; frames sent back to back lose all but the first.
+        const val TX_GAP_MS = 50L
+        private const val PAIR_RETRY_MS = 1_500L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -51,224 +56,203 @@ class BtSessionRepository(private val bluetoothAdapter: BluetoothAdapter?) {
     private val _saveResponse = MutableSharedFlow<Boolean>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val saveResponse: SharedFlow<Boolean> = _saveResponse.asSharedFlow()
 
-    private val txChannel = Channel<String>(capacity = 16)
+    // Guards `current` together with _connectionState, so a finished session can never change the
+    // state or feed frames after a newer one has replaced it.
+    private val lock = Any()
+    private var current: Session? = null
 
-    @Volatile private var socket: BluetoothSocket? = null
-    private var rxJob: Job? = null
-    private var txJob: Job? = null
-    private var watchdogJob: Job? = null
-    @Volatile private var lastMcStateMs: Long = 0L
-
-    fun connect(device: BluetoothDevice) {
-        val current = _connectionState.value
-        if (current is ConnectionState.Connecting || current is ConnectionState.Connected) return
+    fun connect(device: BluetoothDevice, machine: String) {
         val name = try { device.name } catch (e: SecurityException) { null } ?: device.address
-        _connectionState.value = ConnectionState.Connecting(name, device.address)
-        scope.launch { connectInternal(device, name) }
+        open(name, device.address, machine, ifFailed = ConnectionState.Disconnected) { rfcommLink(device) }
     }
 
     fun disconnect() {
-        scope.launch { tearDown(goToState = ConnectionState.Disconnected) }
+        val old = synchronized(lock) {
+            _connectionState.value = ConnectionState.Disconnected
+            current.also { current = null }
+        } ?: return
+        scope.launch { old.close() }
     }
 
     fun reconnect() {
-        val state = _connectionState.value
-        val address = when (state) {
-            is ConnectionState.Lost -> state.deviceAddress
-            is ConnectionState.Reconnecting -> state.deviceAddress
-            else -> return
-        }
-        val name = when (state) {
-            is ConnectionState.Lost -> state.deviceName
-            is ConnectionState.Reconnecting -> state.deviceName
-            else -> address
-        }
+        val lost = _connectionState.value as? ConnectionState.Lost ?: return
         val device = try {
-            bluetoothAdapter?.getRemoteDevice(address)
+            bluetoothAdapter?.getRemoteDevice(lost.deviceAddress)
         } catch (e: SecurityException) { null } ?: return
-        _connectionState.value = ConnectionState.Connecting(name, address)
-        scope.launch { connectInternal(device, name) }
+        // Stay on "Lost" if this attempt fails, so the Reconnect button remains available.
+        open(lost.deviceName, lost.deviceAddress, lost.machine, ifFailed = lost) { rfcommLink(device) }
     }
 
-    fun sendFrame(frame: String): Boolean {
+    fun sendFrame(frame: String): Boolean = synchronized(lock) {
         val state = _connectionState.value
         if (state !is ConnectionState.Connected && state !is ConnectionState.Reconnecting) return false
-        return txChannel.trySend(frame).isSuccess
+        current?.tx?.trySend(frame)?.isSuccess == true
     }
 
     fun drainTxQueue() {
-        while (txChannel.tryReceive().isSuccess) { /* drop stale queued frames */ }
+        val tx = synchronized(lock) { current?.tx } ?: return
+        while (tx.tryReceive().isSuccess) { /* drop stale queued frames */ }
     }
 
-    private suspend fun connectInternal(device: BluetoothDevice, name: String) {
-        if (bluetoothAdapter == null) {
-            _connectionState.value = ConnectionState.Disconnected
-            return
+    fun onDestroy() {
+        disconnect()
+        scope.cancel()
+    }
+
+    internal fun open(
+        name: String, address: String, machine: String,
+        ifFailed: ConnectionState, openLink: () -> BtLink,
+    ) {
+        val session = Session(name, address, machine, ifFailed, openLink)
+        val old = synchronized(lock) {
+            val previous = current
+            if (previous != null && previous.address == address && previous.machine == machine) return
+            current = session
+            _connectionState.value = ConnectionState.Connecting(name, address, machine)
+            previous
         }
-        tearDownJobs()
-        val newSocket = try {
-            withTimeout(CONNECT_TIMEOUT_MS) {
-                withContext(Dispatchers.IO) {
-                    val s = device.createRfcommSocketToServiceRecord(SPP_UUID)
-                    try { bluetoothAdapter.cancelDiscovery() } catch (e: SecurityException) { /* ignore */ }
-                    s.connect()
-                    s
-                }
-            }
-        } catch (e: TimeoutCancellationException) {
-            _connectionState.value = ConnectionState.Disconnected; return
-        } catch (e: IOException) {
-            _connectionState.value = ConnectionState.Disconnected; return
-        } catch (e: SecurityException) {
-            _connectionState.value = ConnectionState.Disconnected; return
-        }
-        socket = newSocket
-        startRxTx(newSocket)
-        txChannel.trySend(FrameCodec.buildPairedFromPhone())
-
-        val ok = try {
-            withTimeout(FIRST_FRAME_TIMEOUT_MS) { while (lastMcStateMs == 0L) delay(50); true }
-        } catch (_: TimeoutCancellationException) { false }
-
-        if (!ok) { tearDown(ConnectionState.Disconnected); return }
-        _connectionState.value = ConnectionState.Connected(name, device.address)
-        startWatchdog(name, device.address)
-    }
-
-    private fun startRxTx(s: BluetoothSocket) {
-        rxJob = scope.launch(Dispatchers.IO) { rxLoop(s) }
-        txJob = scope.launch(Dispatchers.IO) { txLoop(s) }
-    }
-
-    private suspend fun rxLoop(s: BluetoothSocket) {
-        val buffer = ByteArray(RX_BUFFER_SIZE)
-        val inputStream = try { s.inputStream } catch (e: IOException) { return }
-        val accumulator = StringBuilder()
-
-        while (currentCoroutineContext().isActive) {
-            val bytesRead = try { inputStream.read(buffer) } catch (e: IOException) {
-                if (currentCoroutineContext().isActive) onSocketLost()
-                return
-            }
-            if (bytesRead <= 0) continue
-            accumulator.append(String(buffer, 0, bytesRead, Charsets.US_ASCII))
-
-            var consumed = 0
-            val acc = accumulator.toString()
-            var searchFrom = 0
-            while (true) {
-                val sofIdx = acc.indexOf("7E", searchFrom)
-                if (sofIdx == -1) { consumed = acc.length; break }
-                val remaining = acc.substring(sofIdx)
-                if (remaining.length >= 6 && remaining.substring(0, 6) == SAVE_RESPONSE_SUCCESS) {
-                    processRawReceive(SAVE_RESPONSE_SUCCESS); consumed = sofIdx + 6; searchFrom = sofIdx + 6; continue
-                }
-                if (remaining.length >= 6 && remaining.substring(0, 6) == SAVE_RESPONSE_FAILURE) {
-                    processRawReceive(SAVE_RESPONSE_FAILURE); consumed = sofIdx + 6; searchFrom = sofIdx + 6; continue
-                }
-                if (sofIdx + 4 > acc.length) break
-                val lengthHex = acc.substring(sofIdx + 2, sofIdx + 4)
-                val lengthOrNull = lengthHex.toIntOrNull(16)
-                if (lengthOrNull == null) { searchFrom = sofIdx + 2; consumed = sofIdx + 2; continue }
-                val length = lengthOrNull
-                val frameEnd = sofIdx + 4 + length
-                if (frameEnd > acc.length) break
-                processRawReceive(acc.substring(sofIdx, frameEnd))
-                consumed = frameEnd; searchFrom = frameEnd
-            }
-            if (consumed > 0) accumulator.delete(0, consumed)
-            if (accumulator.length > RX_BUFFER_SIZE * 2) accumulator.clear()
+        scope.launch {
+            old?.close()
+            session.run()
         }
     }
 
-    private fun processRawReceive(raw: String) {
-        if (raw.contains(FSC_CONNECT_STRING)) { scope.launch { } }
-        if (raw.contains(FSC_DISCONN_STRING)) { scope.launch { onSocketLost() }; return }
-        if (raw == SAVE_RESPONSE_SUCCESS) { _saveResponse.tryEmit(true); return }
-        if (raw == SAVE_RESPONSE_FAILURE) { _saveResponse.tryEmit(false); return }
-
-        // Frame is already length-extracted by rxLoop — parse directly without splitting.
-        // Splitting on "7E" patterns is wrong: TLV data values can contain "7E" (e.g. RPM=126 → "007E").
-        when (val result = FrameCodec.parse(raw)) {
-            is FrameCodec.ParseResult.Ok -> {
-                val frame = result.frame
-                Log.d(TAG, "RX OK: info=0x${frame.info.toString(16).uppercase()} sub=0x${frame.subState.toString(16).uppercase()} tlvs=${frame.tlvs.size}")
-                // Any valid frame from the machine proves the link is alive — update liveness
-                // for ALL frames, not just the 0x06 heartbeat. While a diagnosis is running the
-                // machine pauses the 0x06 heartbeat and streams 0x05 diagnosis-response frames
-                // instead; if only 0x06 reset the watchdog, a diagnosis longer than the timeouts
-                // would flip to Reconnecting (3s) and then tear down the socket (15s). That left
-                // the stop-diagnosis frame undeliverable, so the motor kept spinning and only a
-                // reconnect/power-cycle recovered it.
-                lastMcStateMs = System.currentTimeMillis()
-                val state = _connectionState.value
-                if (state is ConnectionState.Reconnecting) {
-                    _connectionState.value = ConnectionState.Connected(state.deviceName, state.deviceAddress)
-                }
-                _inboundFrames.tryEmit(frame)
+    private fun rfcommLink(device: BluetoothDevice): BtLink {
+        val socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
+        return object : BtLink {
+            override val input: InputStream get() = socket.inputStream
+            override val output: OutputStream get() = socket.outputStream
+            override fun connect() {
+                try { bluetoothAdapter?.cancelDiscovery() } catch (e: SecurityException) { /* ignore */ }
+                socket.connect()
             }
-            is FrameCodec.ParseResult.Error -> Log.w(TAG, "RX ERR: ${result.reason} raw=${raw.take(40)}")
-            is FrameCodec.ParseResult.Skip  -> Log.d(TAG, "RX SKIP: ${result.reason}")
+            override fun close() = socket.close()
         }
     }
 
-    private suspend fun txLoop(s: BluetoothSocket) {
-        val outputStream = try { s.outputStream } catch (e: IOException) { return }
-        try {
-            for (frame in txChannel) {
-                try {
-                    withContext(Dispatchers.IO) { outputStream.write(frame.toByteArray(Charsets.US_ASCII)) }
-                } catch (e: IOException) {
-                    if (currentCoroutineContext().isActive) onSocketLost()
-                    return
+    private fun nowMs() = System.nanoTime() / 1_000_000   // monotonic: phone clock changes can't fake a timeout
+
+    /** One connection attempt and everything it owns. Its TX queue dies with it, so commands meant
+     *  for one machine can never be delivered to the next one. */
+    private inner class Session(
+        val name: String,
+        val address: String,
+        val machine: String,
+        private val ifFailed: ConnectionState,
+        private val openLink: () -> BtLink,
+    ) {
+        val tx = Channel<String>(capacity = 16)
+        private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        @Volatile private var link: BtLink? = null
+        @Volatile private var closed = false
+        @Volatile private var lastRxMs = 0L
+
+        private fun lost() = ConnectionState.Lost(name, address, machine)
+
+        suspend fun run() {
+            val opened = try { openLink() } catch (e: Exception) { return end(ifFailed) }
+            link = opened
+            if (closed) { closeLink(); return }
+
+            // connect() blocks and ignores cancellation; closing the socket is what aborts it.
+            val timeout = sessionScope.launch { delay(CONNECT_TIMEOUT_MS); closeLink() }
+            try { opened.connect() } catch (e: Exception) { return end(ifFailed) }
+            timeout.cancel()
+            if (closed) { closeLink(); return }
+
+            sessionScope.launch { rxLoop(opened) }
+            sessionScope.launch { txLoop(opened) }
+
+            // Repeat the pairing frame until the board answers, in case the first one is lost.
+            val deadline = nowMs() + FIRST_FRAME_TIMEOUT_MS
+            var nextPairMs = nowMs()
+            while (lastRxMs == 0L && !closed && nowMs() < deadline) {
+                if (nowMs() >= nextPairMs) {
+                    tx.trySend(FrameCodec.buildPairedFromPhone())
+                    nextPairMs = nowMs() + PAIR_RETRY_MS
+                }
+                delay(50)
+            }
+            if (closed) return
+            if (lastRxMs == 0L) return end(ifFailed)
+            publish { ConnectionState.Connected(name, address, machine) }
+            sessionScope.launch { watchdog() }
+        }
+
+        private fun publish(next: (ConnectionState) -> ConnectionState) = synchronized(lock) {
+            if (current === this) _connectionState.value = next(_connectionState.value)
+        }
+
+        private fun end(state: ConnectionState) {
+            synchronized(lock) {
+                if (current === this) { current = null; _connectionState.value = state }
+            }
+            close()
+        }
+
+        fun close() {
+            closed = true
+            sessionScope.cancel()
+            closeLink()
+        }
+
+        private fun closeLink() { try { link?.close() } catch (_: Exception) {} }
+
+        private fun rxLoop(link: BtLink) {
+            val buffer = ByteArray(RX_BUFFER_SIZE)
+            val parser = FrameStreamParser()
+            try {
+                while (!closed) {
+                    val count = link.input.read(buffer)
+                    if (count < 0) break
+                    parser.feed(String(buffer, 0, count, Charsets.US_ASCII)).forEach(::onEvent)
+                }
+            } catch (e: IOException) {
+                Log.w(TAG, "RX ended: ${e.message}")
+            }
+            if (!closed) end(lost())
+        }
+
+        private fun onEvent(event: FrameStreamParser.Event) {
+            // Any valid data proves the link is alive, not just the 0x06 status frame: during a
+            // diagnosis the board sends 0x05 frames instead, and dropping the link then would leave
+            // the motor running with no way to stop it.
+            lastRxMs = nowMs()
+            publish { if (it is ConnectionState.Reconnecting) ConnectionState.Connected(name, address, machine) else it }
+            synchronized(lock) {
+                if (current !== this) return
+                when (event) {
+                    is FrameStreamParser.Event.Frame   -> _inboundFrames.tryEmit(event.frame)
+                    is FrameStreamParser.Event.SaveAck -> _saveResponse.tryEmit(event.ok)
                 }
             }
-        } catch (_: ClosedReceiveChannelException) {}
-    }
+        }
 
-    private fun startWatchdog(deviceName: String, deviceAddress: String) {
-        watchdogJob?.cancel()
-        watchdogJob = scope.launch {
-            while (isActive) {
+        private suspend fun txLoop(link: BtLink) {
+            try {
+                for (frame in tx) {
+                    link.output.write(frame.toByteArray(Charsets.US_ASCII))
+                    link.output.flush()
+                    delay(TX_GAP_MS)
+                }
+            } catch (e: IOException) {
+                if (!closed) end(lost())
+            }
+        }
+
+        private suspend fun watchdog() {
+            while (sessionScope.isActive) {
                 delay(1_000)
-                val silenceMs = System.currentTimeMillis() - lastMcStateMs
+                val silenceMs = nowMs() - lastRxMs
                 val state = _connectionState.value
                 when {
-                    silenceMs > RECONNECT_LOST_TIMEOUT_MS && state is ConnectionState.Reconnecting -> {
-                        tearDown(ConnectionState.Lost(deviceName, deviceAddress)); return@launch
-                    }
+                    silenceMs > RECONNECT_LOST_TIMEOUT_MS && state is ConnectionState.Reconnecting -> return end(lost())
                     silenceMs > RECONNECT_WARN_TIMEOUT_MS && state is ConnectionState.Connected -> {
-                        _connectionState.value = ConnectionState.Reconnecting(deviceName, deviceAddress)
-                        txChannel.trySend(FrameCodec.buildPairedFromPhone())
+                        publish { ConnectionState.Reconnecting(name, address, machine) }
+                        tx.trySend(FrameCodec.buildPairedFromPhone())
                     }
                 }
             }
         }
     }
-
-    private fun onSocketLost() {
-        val state = _connectionState.value
-        val (name, address) = when (state) {
-            is ConnectionState.Connected -> state.deviceName to state.deviceAddress
-            is ConnectionState.Reconnecting -> state.deviceName to state.deviceAddress
-            is ConnectionState.Connecting -> state.deviceName to state.deviceAddress
-            else -> return
-        }
-        scope.launch { tearDown(ConnectionState.Lost(name, address)) }
-    }
-
-    private suspend fun tearDown(goToState: ConnectionState) {
-        tearDownJobs()
-        withContext(Dispatchers.IO) { try { socket?.close() } catch (_: IOException) {} }
-        socket = null; lastMcStateMs = 0L
-        _connectionState.value = goToState
-    }
-
-    private fun tearDownJobs() {
-        rxJob?.cancel(); rxJob = null
-        txJob?.cancel(); txJob = null
-        watchdogJob?.cancel(); watchdogJob = null
-    }
-
-    fun onDestroy() { scope.cancel(); socket?.let { runCatching { it.close() } } }
 }

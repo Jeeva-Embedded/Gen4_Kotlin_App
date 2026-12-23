@@ -7,6 +7,7 @@ import com.gen4.spinning.core.bt.FrameCodec
 import com.gen4.spinning.core.bt.BtSessionRepository
 import com.gen4.spinning.core.logging.LogSession
 import com.gen4.spinning.core.logging.createLogSession
+import com.gen4.spinning.core.logging.pollPagesForLog
 import com.gen4.spinning.core.logging.flyerMotorNames
 import com.gen4.spinning.core.protocol.FlyerProtocol
 import kotlinx.coroutines.Job
@@ -97,6 +98,9 @@ class FlyerViewModel(app: Application, private val repository: BtSessionReposito
     val logMessage: StateFlow<String?> = _logMessage.asStateFlow()
 
     @Volatile private var readPending = false
+
+    // Page the status carousel is showing, or null when the carousel is off screen.
+    @Volatile private var visibleCarouselId: UByte? = null
 
     init {
         viewModelScope.launch { collectFrames() }
@@ -323,6 +327,11 @@ class FlyerViewModel(app: Application, private val repository: BtSessionReposito
         viewModelScope.launch { delay(600); _diagnosisState.value = FlyerDiagnosisState() }
     }
 
+    fun showCarouselPage(motorId: UByte?) {
+        visibleCarouselId = motorId
+        if (motorId != null) sendCarouselRequest(motorId)
+    }
+
     fun sendCarouselRequest(motorId: UByte) { repository.sendFrame(FrameCodec.buildCarouselRequest(motorId)) }
     fun sendResetLengthCounter() { repository.sendFrame(FrameCodec.buildResetLengthCounter()) }
     fun sendGearbox(substate: UByte) { repository.sendFrame(FrameCodec.build(0x08u, substate)) }
@@ -341,14 +350,7 @@ class FlyerViewModel(app: Application, private val repository: BtSessionReposito
                 while (true) { delay(1_000); writeLogSnapshot() }
             }
             logFetchJob = viewModelScope.launch {
-                while (true) {
-                    for (motorId in flyerLogMotors) {
-                        if (_diagnosisState.value.isDiagnosing) break
-                        sendCarouselRequest(motorId)
-                        delay(200)
-                    }
-                    if (_diagnosisState.value.isDiagnosing) delay(500)
-                }
+                pollPagesForLog(flyerLogMotors, { visibleCarouselId }, { _diagnosisState.value.isDiagnosing }, ::sendCarouselRequest)
             }
         } else {
             logJob?.cancel(); logJob = null

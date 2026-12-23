@@ -20,10 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gen4.spinning.ui.components.StatusBox
 import com.gen4.spinning.ui.theme.SpinColors
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.delay
 
 private data class RingCarouselPage(val label: String, val motorId: UByte)
 
@@ -50,11 +50,14 @@ fun RingCarousel(vm: RingViewModel) {
     val carouselData by vm.carouselData.collectAsState()
     val pagerState = rememberPagerState(pageCount = { ringPages.size })
 
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }.distinctUntilChanged().collect { index ->
-            vm.sendCarouselRequest(ringPages[index].motorId)
+    LaunchedEffect(pagerState.currentPage) {
+        // Repeated so the board returns to this page after a reconnect or restart.
+        while (true) {
+            vm.showCarouselPage(ringPages[pagerState.currentPage].motorId)
+            delay(2_000)
         }
     }
+    DisposableEffect(Unit) { onDispose { vm.showCarouselPage(null) } }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,

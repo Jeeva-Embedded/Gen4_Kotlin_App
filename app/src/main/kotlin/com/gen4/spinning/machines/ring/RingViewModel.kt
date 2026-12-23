@@ -7,6 +7,7 @@ import com.gen4.spinning.core.bt.FrameCodec
 import com.gen4.spinning.core.bt.BtSessionRepository
 import com.gen4.spinning.core.logging.LogSession
 import com.gen4.spinning.core.logging.createLogSession
+import com.gen4.spinning.core.logging.pollPagesForLog
 import com.gen4.spinning.core.logging.ringMotorNames
 import com.gen4.spinning.core.protocol.RingProtocol
 import kotlinx.coroutines.Job
@@ -74,6 +75,9 @@ class RingViewModel(app: Application, private val repository: BtSessionRepositor
 
     private val _logMessage = MutableStateFlow<String?>(null)
     val logMessage: StateFlow<String?> = _logMessage.asStateFlow()
+
+    // Page the status carousel is showing, or null when the carousel is off screen.
+    @Volatile private var visibleCarouselId: UByte? = null
 
     init {
         viewModelScope.launch { collectFrames() }
@@ -191,6 +195,11 @@ class RingViewModel(app: Application, private val repository: BtSessionRepositor
     }
 
     fun sendRead() { repository.sendFrame(FrameCodec.buildReqSettings()) }
+    fun showCarouselPage(motorId: UByte?) {
+        visibleCarouselId = motorId
+        if (motorId != null) sendCarouselRequest(motorId)
+    }
+
     fun sendCarouselRequest(motorId: UByte) { repository.sendFrame(FrameCodec.buildCarouselRequest(motorId)) }
     fun sendResetGrams() { repository.sendFrame(FrameCodec.build(0x0Au, 0x00u)) }
     fun sendSave() { buildFrame()?.let { repository.sendFrame(it) } }
@@ -225,14 +234,7 @@ class RingViewModel(app: Application, private val repository: BtSessionRepositor
                 while (true) { delay(1_000); writeLogSnapshot() }
             }
             logFetchJob = viewModelScope.launch {
-                while (true) {
-                    for (motorId in ringLogMotors) {
-                        if (_diagnosisState.value.isDiagnosing) break
-                        sendCarouselRequest(motorId)
-                        delay(200)
-                    }
-                    if (_diagnosisState.value.isDiagnosing) delay(500)
-                }
+                pollPagesForLog(ringLogMotors, { visibleCarouselId }, { _diagnosisState.value.isDiagnosing }, ::sendCarouselRequest)
             }
         } else {
             logJob?.cancel(); logJob = null

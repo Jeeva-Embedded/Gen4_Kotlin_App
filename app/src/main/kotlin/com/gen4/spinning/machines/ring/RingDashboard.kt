@@ -42,6 +42,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gen4.spinning.core.bt.BtSessionRepository
 import com.gen4.spinning.core.bt.ConnectionState
+import com.gen4.spinning.ui.components.DashboardBackHandler
 import com.gen4.spinning.ui.components.DisconnectedScreen
 import com.gen4.spinning.ui.components.GradientAppBar
 import com.gen4.spinning.ui.theme.SpinColors
@@ -69,8 +70,14 @@ fun RingDashboard(
     when (val cs = connectionState) {
         is ConnectionState.Lost        -> { DisconnectedScreen(message = "Connection lost to ${cs.deviceName}", onReconnect = { repository.reconnect() }, onBack = onDisconnect); return }
         is ConnectionState.Disconnected -> { DisconnectedScreen(onBack = onDisconnect); return }
-        else -> Unit
+        else -> if (cs.machine != "ring") { DisconnectedScreen(onBack = onDisconnect); return }
     }
+
+    DashboardBackHandler(
+        drawerState = drawerState,
+        onStatusTab = selectedTab == 0,
+        onGoToStatus = { selectedTab = 0 },
+    )
 
     ModalNavigationDrawer(
         drawerState = drawerState,

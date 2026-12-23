@@ -58,7 +58,9 @@ fun BluetoothScreen(
     val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
     val adapter: BluetoothAdapter? = bm.adapter
 
-    val connectionState by repository.connectionState.collectAsState()
+    // A link that belongs to another machine is not ours: never show it or open a dashboard for it.
+    val sessionState by repository.connectionState.collectAsState()
+    val connectionState = if (sessionState.machine == machine) sessionState else ConnectionState.Disconnected
     var btEnabled by remember { mutableStateOf(btIsEnabled(adapter)) }
 
     val enableBtLauncher = rememberLauncherForActivityResult(
@@ -79,7 +81,6 @@ fun BluetoothScreen(
 
     val statusText = when (val s = connectionState) {
         is ConnectionState.Disconnected  -> "Disconnected"
-        is ConnectionState.Scanning      -> "Scanning…"
         is ConnectionState.Connecting    -> "Connecting to ${s.deviceName}…"
         is ConnectionState.Connected     -> "Connected to ${s.deviceName}"
         is ConnectionState.Reconnecting  -> "Reconnecting to ${s.deviceName}…"

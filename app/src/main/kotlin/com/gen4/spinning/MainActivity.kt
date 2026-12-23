@@ -11,13 +11,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.gen4.spinning.core.bt.BtSessionRepository
 import com.gen4.spinning.machines.carding.CardingDashboard
 import com.gen4.spinning.machines.df.DfDashboard
 import com.gen4.spinning.machines.flyer.FlyerDashboard
@@ -70,7 +72,7 @@ class MainActivity : ComponentActivity() {
         val app = application as Gen4SpinningApp
         setContent {
             Gen4SpinningTheme {
-                AppNavHost(app)
+                AppNavHost(app.repository)
             }
         }
 
@@ -84,9 +86,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Opens [route] with nothing behind it. Popping up to SelectMachine is not enough: a dashboard has
+ * already removed it from the history, so the pop does nothing and the old dashboard stays alive
+ * underneath, reappearing on Back and still sending page requests to whatever machine is connected.
+ */
+private fun NavController.navigateAsRoot(route: String) = navigate(route) {
+    popUpTo(graph.id) { inclusive = true }
+    launchSingleTop = true
+}
+
 @Composable
-private fun AppNavHost(app: Gen4SpinningApp) {
-    var splashDone by remember { mutableStateOf(false) }
+internal fun AppNavHost(repository: BtSessionRepository) {
+    var splashDone by rememberSaveable { mutableStateOf(false) }
     val navController = rememberNavController()
     val machineArg = navArgument("machine") { type = NavType.StringType }
 
@@ -110,7 +122,7 @@ private fun AppNavHost(app: Gen4SpinningApp) {
             val machine = back.arguments?.getString("machine") ?: return@composable
             BluetoothScreen(
                 machine = machine,
-                repository = app.repository,
+                repository = repository,
                 onSelectDevice = { navController.navigate(Screen.SelectDevice.go(machine)) },
                 onConnected = {
                     val dest = when (machine) {
@@ -120,18 +132,17 @@ private fun AppNavHost(app: Gen4SpinningApp) {
                         "ring"    -> Screen.RingDashboard.route
                         else      -> Screen.SelectMachine.route
                     }
-                    navController.navigate(dest) {
-                        popUpTo(Screen.SelectMachine.route) { inclusive = true }
-                    }
+                    navController.navigateAsRoot(dest)
                 },
                 onBack = { navController.popBackStack() },
             )
         }
 
         composable(Screen.SelectDevice.route, arguments = listOf(machineArg)) { back ->
-            back.arguments?.getString("machine") ?: return@composable
+            val machine = back.arguments?.getString("machine") ?: return@composable
             SelectDeviceScreen(
-                repository = app.repository,
+                machine = machine,
+                repository = repository,
                 onDeviceSelected = { navController.popBackStack() },
                 onBack = { navController.popBackStack() },
             )
@@ -139,12 +150,8 @@ private fun AppNavHost(app: Gen4SpinningApp) {
 
         composable(Screen.CardingDashboard.route) {
             CardingDashboard(
-                repository = app.repository,
-                onDisconnect = {
-                    navController.navigate(Screen.SelectMachine.route) {
-                        popUpTo(Screen.SelectMachine.route) { inclusive = true }
-                    }
-                },
+                repository = repository,
+                onDisconnect = { navController.navigateAsRoot(Screen.SelectMachine.route) },
                 onNavigatePid = { navController.navigate(Screen.Pid.go("carding")) },
                 onNavigateLogs = { navController.navigate(Screen.Logs.route) },
             )
@@ -152,12 +159,8 @@ private fun AppNavHost(app: Gen4SpinningApp) {
 
         composable(Screen.DfDashboard.route) {
             DfDashboard(
-                repository = app.repository,
-                onDisconnect = {
-                    navController.navigate(Screen.SelectMachine.route) {
-                        popUpTo(Screen.SelectMachine.route) { inclusive = true }
-                    }
-                },
+                repository = repository,
+                onDisconnect = { navController.navigateAsRoot(Screen.SelectMachine.route) },
                 onNavigatePid = { navController.navigate(Screen.Pid.go("df")) },
                 onNavigateLogs = { navController.navigate(Screen.Logs.route) },
             )
@@ -165,12 +168,8 @@ private fun AppNavHost(app: Gen4SpinningApp) {
 
         composable(Screen.FlyerDashboard.route) {
             FlyerDashboard(
-                repository = app.repository,
-                onDisconnect = {
-                    navController.navigate(Screen.SelectMachine.route) {
-                        popUpTo(Screen.SelectMachine.route) { inclusive = true }
-                    }
-                },
+                repository = repository,
+                onDisconnect = { navController.navigateAsRoot(Screen.SelectMachine.route) },
                 onNavigatePid = { navController.navigate(Screen.Pid.go("flyer")) },
                 onNavigateLogs = { navController.navigate(Screen.Logs.route) },
             )
@@ -178,12 +177,8 @@ private fun AppNavHost(app: Gen4SpinningApp) {
 
         composable(Screen.RingDashboard.route) {
             RingDashboard(
-                repository = app.repository,
-                onDisconnect = {
-                    navController.navigate(Screen.SelectMachine.route) {
-                        popUpTo(Screen.SelectMachine.route) { inclusive = true }
-                    }
-                },
+                repository = repository,
+                onDisconnect = { navController.navigateAsRoot(Screen.SelectMachine.route) },
                 onNavigatePid = { navController.navigate(Screen.Pid.go("ring")) },
                 onNavigateLogs = { navController.navigate(Screen.Logs.route) },
             )
@@ -197,7 +192,7 @@ private fun AppNavHost(app: Gen4SpinningApp) {
             val machine = back.arguments?.getString("machine") ?: return@composable
             PidScreen(
                 machine = machine,
-                repository = app.repository,
+                repository = repository,
                 onBack = { navController.popBackStack() },
             )
         }

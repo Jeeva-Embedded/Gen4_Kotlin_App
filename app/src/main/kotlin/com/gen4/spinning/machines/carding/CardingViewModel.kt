@@ -9,6 +9,7 @@ import com.gen4.spinning.core.bt.FrameCodec
 import com.gen4.spinning.core.logging.LogSession
 import com.gen4.spinning.core.logging.cardingMotorNames
 import com.gen4.spinning.core.logging.createLogSession
+import com.gen4.spinning.core.logging.pollPagesForLog
 import com.gen4.spinning.core.protocol.CardingProtocol
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -19,7 +20,8 @@ import kotlinx.coroutines.launch
 
 // A Production look needs more than one 500 ms status frame to be sure of getting a reply.
 private const val PRODUCTION_LOOK_MS = 700L
-private const val SELECTION_KEEPALIVE_SEC = 10
+private const val MAX_PRODUCTION_LOOKS = 3
+private const val SELECTION_KEEPALIVE_SEC = 2
 
 data class CardingSettings(
     val deliverySpeed: String = "",
@@ -114,14 +116,15 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
     }
 
     // The board keeps sending whichever page was requested last, one status frame every 500 ms, so the
-    // visible motor page must be left selected to update continuously. Production length is only sent
-    // for the Production page, so while running we look at it briefly now and then (and keep it
-    // current when the carousel is off screen), then put the visible page back.
+    // visible page must stay selected to update continuously. Production length is only sent for the
+    // Production page; on a motor page collectFrames() advances it locally instead.
     private suspend fun pollProductionLength() {
         var secondsSinceKeepAlive = 0
+        var looks = 0
         while (true) {
             delay(1_000)
             val running = _runState.value.substate == 0x01u.toUByte()
+            if (!running) looks = 0
             // Diagnosis and logging do their own page requests, so stay out of their way.
             if (!running || _diagnosisState.value.isDiagnosing || _logEnabled.value) {
                 secondsSinceKeepAlive = 0
@@ -132,8 +135,10 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
                 sendCarouselRequest(CardingProtocol.CAROUSEL_PRODUCTION)
                 continue
             }
-            if (_runState.value.productionLength == null && visible != CardingProtocol.CAROUSEL_PRODUCTION) {
-                // Connected mid-run: take one look at Production to anchor the length estimate.
+            if (_runState.value.productionLength == null && visible != CardingProtocol.CAROUSEL_PRODUCTION && looks < MAX_PRODUCTION_LOOKS) {
+                // Connected mid-run: take one look at Production to anchor the length estimate. Give up
+                // after a few unanswered looks rather than keep interrupting the visible motor page.
+                looks++
                 secondsSinceKeepAlive = 0
                 sendCarouselRequest(CardingProtocol.CAROUSEL_PRODUCTION)
                 delay(PRODUCTION_LOOK_MS)
@@ -388,14 +393,7 @@ class CardingViewModel(app: Application, private val repository: BtSessionReposi
                 while (true) { delay(1_000); writeLogSnapshot() }
             }
             logFetchJob = viewModelScope.launch {
-                while (true) {
-                    for (motorId in cardingLogMotors) {
-                        if (_diagnosisState.value.isDiagnosing) break
-                        sendCarouselRequest(motorId)
-                        delay(200)
-                    }
-                    if (_diagnosisState.value.isDiagnosing) delay(500)
-                }
+                pollPagesForLog(cardingLogMotors, { visibleCarouselId }, { _diagnosisState.value.isDiagnosing }, ::sendCarouselRequest)
             }
         } else {
             logJob?.cancel(); logJob = null

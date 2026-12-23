@@ -7,6 +7,7 @@ import com.gen4.spinning.core.bt.FrameCodec
 import com.gen4.spinning.core.bt.BtSessionRepository
 import com.gen4.spinning.core.logging.LogSession
 import com.gen4.spinning.core.logging.createLogSession
+import com.gen4.spinning.core.logging.pollPagesForLog
 import com.gen4.spinning.core.logging.dfMotorNames
 import com.gen4.spinning.core.protocol.DfProtocol
 import kotlinx.coroutines.Job
@@ -116,6 +117,9 @@ class DfViewModel(app: Application, private val repository: BtSessionRepository)
     @Volatile private var readPending = false
     @Volatile private var alGetPending = false
     @Volatile private var alSavePending = false
+
+    // Page the status carousel is showing, or null when the carousel is off screen.
+    @Volatile private var visibleCarouselId: UByte? = null
 
     init {
         viewModelScope.launch { collectFrames() }
@@ -344,6 +348,11 @@ class DfViewModel(app: Application, private val repository: BtSessionRepository)
     fun sendAll() { sendRead() }
     fun startDiagnosis(motorLabel: String) { _diagnosisState.value = DfDiagnosisState(isDiagnosing = true, motorLabel = motorLabel) }
     fun clearDiagnosis() { _diagnosisState.value = DfDiagnosisState() }
+    fun showCarouselPage(motorId: UByte?) {
+        visibleCarouselId = motorId
+        if (motorId != null) sendCarouselRequest(motorId)
+    }
+
     fun sendCarouselRequest(motorId: UByte) { repository.sendFrame(FrameCodec.buildCarouselRequest(motorId)) }
     fun sendResetLengthCounter() { repository.sendFrame(FrameCodec.buildResetLengthCounter()) }
 
@@ -374,14 +383,7 @@ class DfViewModel(app: Application, private val repository: BtSessionRepository)
                 while (true) { delay(1_000); writeLogSnapshot() }
             }
             logFetchJob = viewModelScope.launch {
-                var idx = 0
-                while (true) {
-                    if (!_diagnosisState.value.isDiagnosing) {
-                        sendCarouselRequest(dfLogMotors[idx])
-                        idx = (idx + 1) % dfLogMotors.size
-                    }
-                    delay(200)
-                }
+                pollPagesForLog(dfLogMotors, { visibleCarouselId }, { _diagnosisState.value.isDiagnosing }, ::sendCarouselRequest)
             }
         } else {
             logJob?.cancel(); logJob = null

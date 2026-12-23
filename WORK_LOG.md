@@ -1,5 +1,5 @@
 # Gen4 Spinning Kotlin — Work Log
-Last updated: 2026-11-23
+Last updated: 2026-12-23
 
 ---
 
@@ -308,7 +308,24 @@ See `PHASE2_CORRECTIONS.md` for full details. Key items:
 22. ✅ Diagnosis: Carding, Draw Frame and Flyer Tests screens share `DiagnosisControls.kt` — Target RPM slider (150–1350) with typed box, Run Time slider 20–310 s (310 = infinity). Open Loop sends duty % (`RPM × 100 / 1500`), Closed Loop sends the exact RPM — Draw Frame and Flyer previously sent the raw 0–100 % in Closed Loop
 23. ✅ Flyer Options: RTF receive shows "Settings received", RTF send shows "Settings saved successfully" (failures: "Settings not received" / "Save failed")
 
+**Changed in sessions 2026-11-23 → 2026-12-18 (commit `a6a87cf`):**
+24. ✅ Carding live values no longer freeze: the visible motor page stays selected; production length is advanced in the app and corrected by Production frames
+25. ✅ Carding Suction Motor: setting TLV `0x89` (100–1200, default 1000), BT ID `0x09`, 9th carousel page, Tests/PID/error names; Settings frame is now 8 TLVs
+26. ✅ Draw Frame AL target range 4–7 g/m
+27. ✅ HMI reference Excel updated to match
+
+**Fixed on 2026-12-23 (tested against a simulated board only; machine check pending):**
+28. Flyer screen changing to Draw Frame: leaving a dashboard did not remove it from the navigation history, so Back revealed the old one. Dashboards now replace the whole history, and each link is tied to its machine
+29. Motor status stuck: the same hidden dashboards kept sending page requests to the connected board
+30. Bluetooth session rewritten: old, late and failed links are always closed and cannot affect a new one; per-session TX queue; 50 ms gap between frames; pairing frame repeated until the board answers
+31. `FrameStreamParser`: a damaged frame costs only itself instead of the good frames after it
+32. Logging gives the visible page every second turn; Back needs two presses to leave a dashboard
+33. First automated tests (19) in `app/src/test`
+- To go back to the version before items 28–33: commit `a6a87cf`
+
 **Open items / notes:**
+- Draw Frame firmware (`BT_Machine.c` line 290) still rejects an AL target of exactly 7: `>= 7.0f` should be `> 7.0f`
+- Ring Doubler live carousel not checked against firmware (source not available)
 - Firmware must match the app: `CYLINDER_GEAR_RATIO 0.5f`, `CheckUserSettings()` ranges (use `Carding-MainBoard_v9_fixed` or newer), Cage/Carding Feed current conversion
 - `CYLINDER_FEED_GB` is 50 in firmware but the mechanical spec sheet says 120 — unresolved, app mirrors the firmware (×50)
 - Firmware only sends production length when the Production page is requested, and not in pause/error frames; adding it to those frames would make the pause/error length exact and survive a reconnect

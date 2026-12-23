@@ -42,6 +42,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gen4.spinning.core.bt.BtSessionRepository
 import com.gen4.spinning.core.bt.ConnectionState
+import com.gen4.spinning.ui.components.DashboardBackHandler
 import com.gen4.spinning.ui.components.DisconnectedScreen
 import com.gen4.spinning.ui.components.GradientAppBar
 import com.gen4.spinning.ui.theme.SpinColors
@@ -76,8 +77,14 @@ fun CardingDashboard(
             return
         }
         is ConnectionState.Disconnected -> { DisconnectedScreen(onBack = onDisconnect); return }
-        else -> Unit
+        else -> if (cs.machine != "carding") { DisconnectedScreen(onBack = onDisconnect); return }
     }
+
+    DashboardBackHandler(
+        drawerState = drawerState,
+        onStatusTab = selectedTab == 0,
+        onGoToStatus = { selectedTab = 0 },
+    )
 
     ModalNavigationDrawer(
         drawerState = drawerState,
