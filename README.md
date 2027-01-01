@@ -69,10 +69,12 @@ app/src/main/kotlin/com/gen4/spinning/
 │   │                             Carding / Draw Frame / Flyer Tests screens
 │   └── screens/
 │       ├── SplashScreen.kt     — Logo splash, 2 s
-│       ├── SelectMachineScreen.kt — 2-column machine tile grid + drawer (Log Files / Exit)
+│       ├── SelectMachineScreen.kt — 2-column machine tile grid + drawer (Log Files / Firmware Update / Exit)
 │       ├── BluetoothScreen.kt  — BT enable toggle + open device list
 │       ├── SelectDeviceScreen.kt — Bonded device list
-│       └── LogsScreen.kt       — Browse and open CSV log files
+│       ├── LogsScreen.kt       — Browse and open CSV log files
+│       ├── FirmwareUpdateScreen.kt — Choose firmware, update mode, choose Bluetooth, Install
+│       └── FirmwareViewModel.kt — Loads the file, connects to the board, runs the update
 │
 ├── machines/
 │   ├── carding/
@@ -115,6 +117,22 @@ app/src/main/kotlin/com/gen4/spinning/
 └── shared/
     └── PidScreen.kt            — Kp / Ki / FF / SO PID editor (all 4 machines)
 ```
+
+---
+
+## Firmware Update over Bluetooth (branch `OTA`, under test)
+
+Menu > **Firmware Update** on the Select Machine screen. Draw Frame mainboard only for now.
+
+- **The board needs the GEN4 bootloader first**, programmed once with ST-Link. The bootloader and the PC tool
+  (`gen4_ota.py`, makes the signed `.g4fw` files) are in the separate GEN4_OTA kit, not in this repo.
+- **Update mode:** switch off, hold RED, switch on, keep holding until the amber lamp blinks.
+- **Firmware file:** "Choose file" on the phone, or a list from a server once `MANIFEST_URL` in
+  `core/ota/FirmwareServer.kt` is set to the HTTPS address of `manifest.json`.
+- The board checks the signature, machine and hardware version before erasing anything. If the update breaks off
+  after that, the board stays in update mode: press Install again.
+- Code: `core/ota/` (`FirmwarePackage` file format, `OtaClient` bootloader protocol, `FirmwareServer` downloads).
+- Never put the signing key (`signing_key.pem`) in Git.
 
 ---
 

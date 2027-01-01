@@ -14,6 +14,8 @@ import com.gen4.spinning.core.ota.FirmwareEntry
 import com.gen4.spinning.core.ota.FirmwarePackage
 import com.gen4.spinning.core.ota.FirmwareServer
 import com.gen4.spinning.core.ota.OtaClient
+import com.gen4.spinning.core.ota.OtaException
+import com.gen4.spinning.core.ota.readUpTo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +38,11 @@ data class FirmwareUiState(
     val success: Boolean = false,
 )
 
-class FirmwareViewModel(private val app: Application, private val repository: BtSessionRepository) : ViewModel() {
+class FirmwareViewModel(
+    private val app: Application,
+    private val repository: BtSessionRepository,
+    private val openLink: ((BluetoothDevice) -> BtLink)? = null,      // tests only
+) : ViewModel() {
 
     private val server = FirmwareServer(File(app.filesDir, "firmware"))
     private val _state = MutableStateFlow(FirmwareUiState())
@@ -55,7 +61,7 @@ class FirmwareViewModel(private val app: Application, private val repository: Bt
                 val list = server.list()
                 _state.update { it.copy(entries = list, listMessage = if (list.isEmpty()) "No firmware on the server" else null) }
             } catch (e: Exception) {
-                _state.update { it.copy(listMessage = "Cannot reach the firmware server. Check the internet connection.") }
+                _state.update { it.copy(listMessage = (e as? OtaException)?.message ?: "The firmware list cannot be read") }
             }
         }
     }
@@ -63,7 +69,9 @@ class FirmwareViewModel(private val app: Application, private val repository: Bt
     fun select(entry: FirmwareEntry) = load { server.fetch(entry) }
 
     fun select(uri: Uri) = load {
-        app.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalArgumentException("Cannot open the file")
+        val stream = try { app.contentResolver.openInputStream(uri) } catch (e: Exception) { null }
+        requireNotNull(stream) { "Cannot open the file" }
+        requireNotNull(stream.use { it.readUpTo(FirmwarePackage.MAX_FILE) }) { "This is not a GEN4 firmware file" }
     }
 
     private fun load(read: () -> ByteArray) {
@@ -86,9 +94,10 @@ class FirmwareViewModel(private val app: Application, private val repository: Bt
         repository.disconnect()          // the module takes one connection at a time
         viewModelScope.launch(Dispatchers.IO) {
             var link: BtLink? = null
+            var client: OtaClient? = null
             try {
-                link = connect(device)
-                val client = OtaClient(link)
+                link = openLink?.invoke(device) ?: connect(device)
+                client = OtaClient(link)
                 _state.update { it.copy(message = "Installing. Keep the machine switched on and stay near it.") }
                 client.install(pkg) { p -> _state.update { it.copy(progress = p) } }
                 client.restartBoard()
@@ -96,7 +105,8 @@ class FirmwareViewModel(private val app: Application, private val repository: Bt
             } catch (e: SecurityException) {
                 _state.update { it.copy(message = "Allow Bluetooth for this app in the phone settings") }
             } catch (e: Exception) {
-                _state.update { it.copy(message = e.message ?: "The update failed. Try again.") }
+                val next = if (client?.boardErased == true) "\nThe machine stays in update mode, so you don't need to hold RED. Tick the lamp box and press Install again." else ""
+                _state.update { it.copy(message = (e.message ?: "The update failed. Try again.") + next) }
             } finally {
                 try { link?.close() } catch (_: Exception) {}
                 _state.update { it.copy(busy = false, installing = false, progress = null) }

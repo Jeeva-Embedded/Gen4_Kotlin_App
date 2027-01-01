@@ -17,7 +17,8 @@ local.properties
 *.aab
 *.ap_
 
-# Keystore
+# Keystore and firmware signing key
+*.pem
 *.jks
 *.keystore
 

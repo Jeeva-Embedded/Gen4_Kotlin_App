@@ -28,6 +28,10 @@ class OtaClient(private val link: BtLink) {
 
     private val replies = LinkedBlockingQueue<Reply>()
     @Volatile private var linkLost = false
+
+    /** True once the board has erased its old firmware: from then on it stays in update mode until an update succeeds. */
+    @Volatile var boardErased = false
+        private set
     private var seq = 0
 
     init { thread(isDaemon = true, name = "ota-rx") { readLoop() } }
@@ -53,6 +57,7 @@ class OtaClient(private val link: BtLink) {
         if (pkg.image.size > board.maxImage) throw OtaException("The firmware is too big for this board")
 
         need(ask(BEGIN, pkg.header, timeoutMs = 15_000, tries = 2))
+        boardErased = true
         val chunk = board.maxChunk
         var offset = 0
         var stuck = 0
@@ -61,7 +66,7 @@ class OtaClient(private val link: BtLink) {
             val body = ByteBuffer.allocate(4 + end - offset).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(offset).put(pkg.image, offset, end - offset).array()
             val r = need(ask(DATA, body, timeoutMs = 3_000, tries = 6, checkStatus = false))
-            if (r[0].toInt() != OK && r[0].toInt() != BAD_OFFSET) fail(r[0].toInt())
+            if (r[0].toInt() != OK && r[0].toInt() != BAD_OFFSET) fail(DATA, r[0].toInt())
             // The board says what it needs next, so both sides always agree on the position.
             val next = if (r.size >= 5) ByteBuffer.wrap(r).order(ByteOrder.LITTLE_ENDIAN).getInt(1) else -1
             if (next !in 0..pkg.image.size || next % 8 != 0 && next != pkg.image.size) throw OtaException("Unexpected answer from the board")
@@ -73,38 +78,45 @@ class OtaClient(private val link: BtLink) {
         need(ask(END, ByteArray(0), timeoutMs = 10_000, tries = 3))
     }
 
-    /** Starts the installed firmware. The link drops when the board restarts, so no answer is also fine. */
-    fun restartBoard() { ask(BOOT, ByteArray(0), timeoutMs = 3_000, tries = 1) }
+    /** Starts the installed firmware. The link may drop when the board restarts, so no answer is also fine. */
+    fun restartBoard() {
+        try { ask(BOOT, ByteArray(0), timeoutMs = 3_000, tries = 1) } catch (e: OtaException) { if (!linkLost) throw e }
+    }
 
     private fun need(r: ByteArray?): ByteArray = r ?: throw OtaException("The board stopped answering. Move closer and try again.")
 
     private fun ask(type: Int, payload: ByteArray, timeoutMs: Long, tries: Int, checkStatus: Boolean = true): ByteArray? {
         repeat(tries) {
             seq = (seq + 1) and 0xFF
-            link.output.write(frame(type, seq, payload))
-            link.output.flush()
+            try {
+                link.output.write(frame(type, seq, payload))
+                link.output.flush()
+            } catch (e: IOException) { linkLost = true }
             val deadline = System.nanoTime() + timeoutMs * 1_000_000
             while (true) {
-                if (linkLost) throw OtaException("Bluetooth connection lost")
+                if (linkLost) throw OtaException("Bluetooth connection lost. Stay near the machine and try again.")
                 val left = deadline - System.nanoTime()
                 if (left <= 0) break
                 val r = replies.poll(minOf(left, 200_000_000L), TimeUnit.NANOSECONDS) ?: continue
                 if (r.type != (type or 0x80) || r.seq != seq || r.payload.isEmpty()) continue   // late answer to an earlier try
-                if (checkStatus && r.payload[0].toInt() != OK) fail(r.payload[0].toInt())
+                if (checkStatus && r.payload[0].toInt() != OK) fail(type, r.payload[0].toInt())
                 return r.payload
             }
         }
         return null
     }
 
-    private fun fail(status: Int): Nothing = throw OtaException(
+    private fun fail(type: Int, status: Int): Nothing = throw OtaException(
         when (status) {
+            2 -> if (type == BEGIN) "This board is not prepared for Bluetooth updates. Program the factory file once with ST-Link."
+                 else "The board restarted during the update. Try again."
+            3 -> "This firmware file does not fit this board"
             4 -> "This firmware is for a different machine"
             5 -> "This firmware does not fit this board version"
             6 -> "The firmware is too big for this board"
             7 -> "The board refused this file: it is not signed by GEN4"
             8 -> "The board could not write its memory. Try again; if it repeats, the board needs service."
-            10 -> "The firmware arrived damaged. Try again."
+            BAD_OFFSET, 10 -> "The firmware arrived damaged. Try again."
             else -> "The board refused the update (code $status)"
         }
     )

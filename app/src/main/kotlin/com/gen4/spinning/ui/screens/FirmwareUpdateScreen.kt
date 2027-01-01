@@ -40,10 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gen4.spinning.core.bt.BtSessionRepository
 import com.gen4.spinning.ui.components.GradientAppBar
@@ -59,10 +61,19 @@ fun FirmwareUpdateScreen(repository: BtSessionRepository, onBack: () -> Unit) {
     val vm: FirmwareViewModel = viewModel(factory = FirmwareViewModel.factory(app, repository))
     val s by vm.state.collectAsState()
 
-    val devices = remember {
+    var devices by remember { mutableStateOf(emptyList<BluetoothDevice>()) }
+    var noDevices by remember { mutableStateOf("") }
+    LifecycleResumeEffect(Unit, lifecycleOwner = LocalLifecycleOwner.current) {          // again after the user has been to the phone's Bluetooth settings
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
         try {
-            (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bondedDevices?.toList().orEmpty()
-        } catch (e: SecurityException) { emptyList() }
+            devices = adapter?.bondedDevices?.toList().orEmpty()
+            noDevices = if (adapter?.isEnabled == true) "No paired devices. Pair the machine in the phone's Bluetooth settings first."
+                        else "Bluetooth is off. Switch it on in the phone's settings."
+        } catch (e: SecurityException) {
+            devices = emptyList()
+            noDevices = "Allow Bluetooth for this app in the phone settings."
+        }
+        onPauseOrDispose { }
     }
     var device by remember { mutableStateOf<BluetoothDevice?>(null) }
     var lampBlinks by remember { mutableStateOf(false) }
@@ -116,7 +127,7 @@ fun FirmwareUpdateScreen(repository: BtSessionRepository, onBack: () -> Unit) {
 
             HorizontalDivider()
             Heading("3. Choose the machine's Bluetooth")
-            if (devices.isEmpty()) Text("No paired devices. Pair the machine in the phone's Bluetooth settings first.", color = Color.Gray)
+            if (devices.isEmpty()) Text(noDevices, color = Color.Gray)
             devices.forEach { d -> Choice(device?.address == d.address, !s.busy, nameOf(d), d.address) { device = d } }
 
             HorizontalDivider()

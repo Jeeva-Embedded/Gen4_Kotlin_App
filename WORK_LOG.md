@@ -327,6 +327,14 @@ See `PHASE2_CORRECTIONS.md` for full details. Key items:
 34. Flyer error source names match the firmware (`BT_Machine.h`): 8 Lift Left, 9 Lift Right (were shown as "Unknown"), plus 5 Drafting, 6 Winding, 7 Lift
 35. HMI reference Excel: connection rules, carousel timing, logging cycle, firmware notes
 
+**Firmware update (OTA), branch `OTA`, 2027-01-01:**
+36. Firmware Update screen from the GEN4_OTA kit added (menu on Select Machine)
+37. Fixed: a finished update was reported as failed when Bluetooth dropped during the board's restart
+38. Fixed: picking a very large file could fill the phone's memory; server and Bluetooth errors now in plain words
+39. Bluetooth list refreshes when returning from the phone settings, and says when Bluetooth is off
+40. Checked with automated tests and against the kit's `bootloader.bin` in an emulator (full 82 KB Draw Frame image, also with lost bytes). **Not yet on a phone with a real board**
+- To do: server address in `MANIFEST_URL`; create the signing key; program the bootloader on a board
+
 **Open items / notes:**
 - Draw Frame firmware (`BT_Machine.c` line 290) still rejects an AL target of exactly 7: `>= 7.0f` should be `> 7.0f`
 - Ring Doubler live carousel not checked against firmware (source not available)

@@ -1,5 +1,7 @@
 package com.gen4.spinning.core.ota
 
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -18,6 +20,7 @@ class FirmwarePackage private constructor(
     companion object {
         const val HEADER_SIZE = 128
         private const val MAX_IMAGE = 112_640
+        const val MAX_FILE = HEADER_SIZE + MAX_IMAGE
 
         fun parse(data: ByteArray): FirmwarePackage {
             require(data.size > HEADER_SIZE && String(data, 0, 4, Charsets.US_ASCII) == "G4FW") { "This is not a GEN4 firmware file" }
@@ -37,5 +40,17 @@ class FirmwarePackage private constructor(
         }
 
         fun versionText(v: Int): String = "${v shr 16}.${v shr 8 and 255}.${v and 255}"
+    }
+}
+
+/** The whole stream, or null when it is longer than [max]: a wrongly picked video must not fill the memory. */
+fun InputStream.readUpTo(max: Int): ByteArray? {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    while (true) {
+        val n = read(buf)
+        if (n < 0) return out.toByteArray()
+        out.write(buf, 0, n)
+        if (out.size() > max) return null
     }
 }
