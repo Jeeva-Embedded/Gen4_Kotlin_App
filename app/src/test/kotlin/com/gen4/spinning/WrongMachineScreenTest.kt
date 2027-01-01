@@ -112,6 +112,14 @@ class WrongMachineScreenTest {
     @Test fun `Draw Frame motor RPM follows every frame`() = rpmFollowsEveryFrame("Draw Frame", "df", DfProtocol.TLV_WHAT_INFO, DfProtocol.TLV_RPM)
     @Test fun `Flyer motor RPM follows every frame`() = rpmFollowsEveryFrame("Flyer Frame", "flyer", FlyerProtocol.TLV_WHAT_INFO, FlyerProtocol.TLV_RPM)
 
+    @Test fun `Flyer lift faults name the lift, using the firmware's codes`() {
+        val board = connect("Flyer Frame", "flyer", "F1")
+        for ((code, name) in listOf(8 to "Lift Left", 9 to "Lift Right", 1 to "Flyer", 4 to "BR")) {
+            board.sendStatus(0x03, FrameCodec.buildTlvInt(0x01u, 1024u), FrameCodec.buildTlvInt(0x02u, code.toUShort()))
+            waitFor(name)
+        }
+    }
+
     private fun rpmFollowsEveryFrame(tile: String, machine: String, whatInfo: UByte, rpmType: UByte) {
         val board = connect(tile, machine, "X1")
         board.sendStatus(0x01, FrameCodec.buildTlvCompact(whatInfo, 0x0Au), FrameCodec.buildTlvFloat(0x08u, 12f))   // with run length

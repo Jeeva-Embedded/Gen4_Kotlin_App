@@ -423,7 +423,7 @@ class FlyerViewModel(app: Application, private val repository: BtSessionReposito
 
     private fun flyerErrorSource(code: Int): String = when (code) {
         1 -> "Flyer"; 2 -> "Bobbin"; 3 -> "FR"; 4 -> "BR"
-        5 -> "Lift Left"; 6 -> "Lift Right"
+        5 -> "Drafting"; 6 -> "Winding"; 7 -> "Lift"; 8 -> "Lift Left"; 9 -> "Lift Right"
         11 -> "MotherBoard"; 12 -> "Can Bus"; 13 -> "Lifts"; 14 -> "System"
         else -> "Unknown"
     }

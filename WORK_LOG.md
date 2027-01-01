@@ -1,5 +1,5 @@
 # Gen4 Spinning Kotlin — Work Log
-Last updated: 2026-12-23
+Last updated: 2027-01-01
 
 ---
 
@@ -322,6 +322,10 @@ See `PHASE2_CORRECTIONS.md` for full details. Key items:
 32. Logging gives the visible page every second turn; Back needs two presses to leave a dashboard
 33. First automated tests (19) in `app/src/test`
 - To go back to the version before items 28–33: commit `a6a87cf`
+
+**Changed on 2027-01-01:**
+34. Flyer error source names match the firmware (`BT_Machine.h`): 8 Lift Left, 9 Lift Right (were shown as "Unknown"), plus 5 Drafting, 6 Winding, 7 Lift
+35. HMI reference Excel: connection rules, carousel timing, logging cycle, firmware notes
 
 **Open items / notes:**
 - Draw Frame firmware (`BT_Machine.c` line 290) still rejects an AL target of exactly 7: `>= 7.0f` should be `> 7.0f`
