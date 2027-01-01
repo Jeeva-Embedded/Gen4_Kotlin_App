@@ -26,6 +26,7 @@ import com.gen4.spinning.machines.flyer.FlyerDashboard
 import com.gen4.spinning.machines.ring.RingDashboard
 import com.gen4.spinning.shared.PidScreen
 import com.gen4.spinning.ui.screens.BluetoothScreen
+import com.gen4.spinning.ui.screens.FirmwareUpdateScreen
 import com.gen4.spinning.ui.screens.LogsScreen
 import com.gen4.spinning.ui.screens.SelectDeviceScreen
 import com.gen4.spinning.ui.screens.SelectMachineScreen
@@ -49,6 +50,7 @@ sealed class Screen(val route: String) {
         fun go(machine: String) = "pid/$machine"
     }
     data object Logs : Screen("logs")
+    data object Firmware : Screen("firmware")
 }
 
 class MainActivity : ComponentActivity() {
@@ -115,7 +117,12 @@ internal fun AppNavHost(repository: BtSessionRepository) {
                     navController.navigate(Screen.Bluetooth.go(machine))
                 },
                 onNavigateLogs = { navController.navigate(Screen.Logs.route) },
+                onNavigateFirmware = { navController.navigate(Screen.Firmware.route) },
             )
+        }
+
+        composable(Screen.Firmware.route) {
+            FirmwareUpdateScreen(repository = repository, onBack = { navController.popBackStack() })
         }
 
         composable(Screen.Bluetooth.route, arguments = listOf(machineArg)) { back ->

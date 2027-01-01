@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +47,7 @@ import kotlinx.coroutines.launch
 fun SelectMachineScreen(
     onMachineSelected: (String) -> Unit,
     onNavigateLogs: () -> Unit = {},
+    onNavigateFirmware: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val exit = { (context as? Activity)?.finish() }
@@ -74,6 +76,15 @@ fun SelectMachineScreen(
                     onClick = {
                         scope.launch { drawerState.close() }
                         onNavigateLogs()
+                    },
+                )
+                NavigationDrawerItem(
+                    label = { Text("Firmware Update") },
+                    icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onNavigateFirmware()
                     },
                 )
             }
